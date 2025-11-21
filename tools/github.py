@@ -1,0 +1,519 @@
+"""GitHub integration tools."""
+
+import json
+import traceback
+from typing import Optional
+from datetime import datetime, timedelta
+import logging
+
+from agents import function_tool
+from github import Github, GithubException
+
+from tools.base import ToolResponse, ToolStatus
+from utils.config import get_settings
+from utils.performance import timing
+
+logger = logging.getLogger(__name__)
+
+# Initialize GitHub client (module-level singleton)
+settings = get_settings()
+GITHUB_TOKEN = settings.github_token
+GITHUB_REPO = settings.github_repo  # Format: "owner/repo"
+
+gh = None
+repo = None
+
+if not GITHUB_TOKEN:
+    logger.warning("GitHub not configured in config.yaml. GitHub tools will not be available.")
+else:
+    gh = Github(GITHUB_TOKEN)
+
+    if GITHUB_REPO:
+        try:
+            repo = gh.get_repo(GITHUB_REPO)
+            logger.info(f"GitHub initialized for repo: {GITHUB_REPO}")
+        except Exception as e:
+            logger.error(f"Failed to load GitHub repo {GITHUB_REPO}: {e}")
+            repo = None
+    else:
+        logger.warning("github_repo not set in config.yaml. Some GitHub tools may not work.")
+        repo = None
+
+
+def github_search_issues_impl(
+    query: str,
+    state: str = "open",
+    labels: Optional[list[str]] = None,
+) -> str:
+    """Implementation of GitHub issues search.
+
+    Args:
+        query: Search query (e.g., "authentication", "performance bug")
+        state: Filter by state - "open", "closed", or "all" (default: "open")
+        labels: Optional list of labels to filter by (e.g., ["bug", "high-priority"])
+
+    Returns:
+        JSON string with search results
+    """
+    if not gh or not repo:
+        return ToolResponse.error(
+            tool_name="github_search_issues",
+            error="GitHub not configured. Set github_token and github_repo in config.yaml."
+        ).to_json()
+
+    with timing() as timer:
+        try:
+            # Build search query
+            search_parts = [query] if query else []
+            search_parts.append(f"repo:{GITHUB_REPO}")
+
+            if state != "all":
+                search_parts.append(f"state:{state}")
+
+            if labels:
+                for label in labels:
+                    search_parts.append(f"label:{label}")
+
+            search_query = " ".join(search_parts)
+            logger.debug(f"GitHub search query: {search_query}")
+
+            # Search issues (includes PRs)
+            issues = gh.search_issues(search_query)
+
+            # Determine truncation
+            total_count = issues.totalCount
+            limit = 20
+            truncated = total_count > limit
+
+            results = []
+            for issue in issues[:limit]:  # Limit to 20 results
+                results.append({
+                    "number": issue.number,
+                    "title": issue.title,
+                    "state": issue.state,
+                    "is_pull_request": issue.pull_request is not None,
+                    "author": issue.user.login if issue.user else "unknown",
+                    "labels": [label.name for label in issue.labels],
+                    "created_at": issue.created_at.isoformat(),
+                    "updated_at": issue.updated_at.isoformat(),
+                    "html_url": issue.html_url,
+                    "comments_count": issue.comments,
+                })
+
+            duration_ms = timer.elapsed_ms()
+            logger.debug(f"GitHub search: {len(results)} results in {duration_ms}ms")
+
+            return ToolResponse.success(
+                tool_name="github_search_issues",
+                data={
+                    "query": query,
+                    "state": state,
+                    "returned_count": len(results),
+                    "issues": results,
+                },
+                message=f"Found {len(results)} issues/PRs" + (f" (showing {len(results)} of {total_count})" if truncated else ""),
+                duration_ms=duration_ms,
+                truncated=truncated,
+                total_count=total_count,
+                result_type="github_search_result"
+            ).to_json()
+
+        except GithubException as e:
+            duration_ms = timer.elapsed_ms()
+            logger.error(f"GitHub API error: {e}")
+            logger.debug(traceback.format_exc())
+            error_msg = e.data.get('message', str(e)) if hasattr(e, 'data') and e.data else str(e)
+            return ToolResponse.error(
+                tool_name="github_search_issues",
+                error=f"GitHub API error: {error_msg}",
+                duration_ms=duration_ms
+            ).to_json()
+        except Exception as e:
+            duration_ms = timer.elapsed_ms()
+            logger.error(f"GitHub search error: {e}")
+            logger.debug(traceback.format_exc())
+            return ToolResponse.error(
+                tool_name="github_search_issues",
+                error=str(e),
+                duration_ms=duration_ms
+            ).to_json()
+
+
+@function_tool
+def github_search_issues(
+    query: str,
+    state: str = "open",
+    labels: Optional[list[str]] = None,
+) -> str:
+    """Search GitHub issues and pull requests.
+
+    Use this when users ask about issues, PRs, bugs, or features in GitHub.
+
+    Args:
+        query: Search query (e.g., "authentication", "performance bug")
+        state: Filter by state - "open", "closed", or "all" (default: "open")
+        labels: Optional list of labels to filter by (e.g., ["bug", "high-priority"])
+
+    Returns:
+        JSON string with search results including number, title, state, author,
+        labels, created_at, updated_at, html_url, and whether it's a PR.
+    """
+    return github_search_issues_impl(query, state, labels)
+
+
+def github_get_pr_impl(number: int) -> str:
+    """Implementation of GitHub PR lookup.
+
+    Args:
+        number: PR number (e.g., 123 for PR #123)
+
+    Returns:
+        JSON string with detailed PR information
+    """
+    if not repo:
+        return json.dumps({
+            "type": "error",
+            "error": "GitHub repository not configured. Set github_repo in config.yaml."
+        })
+
+    try:
+        pr = repo.get_pull(number)
+
+        # Get reviewers (requested reviewers)
+        review_requests = pr.get_review_requests()
+        requested_reviewers = []
+        if review_requests and len(review_requests) > 0:
+            requested_reviewers = [user.login for user in review_requests[0]]
+
+        # Get review comments
+        reviews = []
+        for review in pr.get_reviews():
+            reviews.append({
+                "author": review.user.login if review.user else "unknown",
+                "state": review.state,
+                "submitted_at": review.submitted_at.isoformat() if review.submitted_at else None,
+            })
+
+        # Get participants (commenters)
+        participants = set()
+        for comment in pr.get_issue_comments():
+            if comment.user:
+                participants.add(comment.user.login)
+
+        result = {
+            "type": "github_pr_detail",
+            "number": pr.number,
+            "title": pr.title,
+            "body": pr.body or "",
+            "state": pr.state,
+            "is_merged": pr.merged,
+            "merged_at": pr.merged_at.isoformat() if pr.merged_at else None,
+            "author": pr.user.login if pr.user else "unknown",
+            "created_at": pr.created_at.isoformat(),
+            "updated_at": pr.updated_at.isoformat(),
+            "requested_reviewers": requested_reviewers,
+            "reviews": reviews,
+            "participants": list(participants),
+            "files_changed": pr.changed_files,
+            "additions": pr.additions,
+            "deletions": pr.deletions,
+            "commits_count": pr.commits,
+            "comments_count": pr.comments,
+            "html_url": pr.html_url,
+            "head_branch": pr.head.ref,
+            "base_branch": pr.base.ref,
+        }
+
+        return json.dumps(result)
+
+    except GithubException as e:
+        logger.error(f"GitHub API error: {e}")
+        logger.debug(traceback.format_exc())
+        error_msg = e.data.get('message', str(e)) if hasattr(e, 'data') and e.data else str(e)
+        return json.dumps({
+            "type": "error",
+            "error": f"GitHub API error: {error_msg}"
+        })
+    except Exception as e:
+        logger.error(f"Error getting PR #{number}: {e}")
+        logger.debug(traceback.format_exc())
+        return json.dumps({"type": "error", "error": str(e)})
+
+@function_tool
+def github_get_pr(number: int) -> str:
+    """Get detailed information about a specific pull request.
+
+    Use this when users ask about a specific PR by number, or when enriching
+    context from Slack discussions that mention PR numbers.
+
+    Args:
+        number: PR number (e.g., 123 for PR #123)
+
+    Returns:
+        JSON string with detailed PR information including title, body, state,
+        author, reviewers, review comments, files changed, and more.
+    """
+    return github_get_pr_impl(number)
+
+def github_search_code_impl(query: str, path: Optional[str] = None) -> str:
+    """Implementation of GitHub code search.
+
+    Args:
+        query: Code search query (e.g., "def authenticate", "TODO", "API_KEY")
+        path: Optional path to limit search (e.g., "src/", "tests/")
+
+    Returns:
+        JSON string with code search results
+    """
+    if not gh or not repo:
+        return ToolResponse.error(
+            tool_name="github_search_code",
+            error="GitHub not configured. Set github_token and github_repo in config.yaml."
+        ).to_json()
+
+    with timing() as timer:
+        try:
+            # Build search query
+            search_parts = [query, f"repo:{GITHUB_REPO}"]
+
+            if path:
+                search_parts.append(f"path:{path}")
+
+            search_query = " ".join(search_parts)
+            logger.debug(f"GitHub code search query: {search_query}")
+
+            # Search code
+            code_results = gh.search_code(search_query)
+
+            # Determine truncation
+            total_count = code_results.totalCount
+            limit = 15
+            truncated = total_count > limit
+
+            results = []
+            for code in code_results[:limit]:  # Limit to 15 results
+                results.append({
+                    "file_path": code.path,
+                    "html_url": code.html_url,
+                    "repository": code.repository.full_name,
+                })
+
+            duration_ms = timer.elapsed_ms()
+            logger.debug(f"GitHub code search: {len(results)} results in {duration_ms}ms")
+
+            return ToolResponse.success(
+                tool_name="github_search_code",
+                data={
+                    "query": query,
+                    "path_filter": path,
+                    "returned_count": len(results),
+                    "results": results,
+                },
+                message=f"Found {len(results)} code results" + (f" (showing {len(results)} of {total_count})" if truncated else ""),
+                duration_ms=duration_ms,
+                truncated=truncated,
+                total_count=total_count,
+                result_type="github_code_search_result"
+            ).to_json()
+
+        except GithubException as e:
+            duration_ms = timer.elapsed_ms()
+            logger.error(f"GitHub API error in code search: {e}")
+            logger.debug(traceback.format_exc())
+            error_msg = e.data.get('message', str(e)) if hasattr(e, 'data') and e.data else str(e)
+            return ToolResponse.error(
+                tool_name="github_search_code",
+                error=f"GitHub API error: {error_msg}",
+                duration_ms=duration_ms
+            ).to_json()
+        except Exception as e:
+            duration_ms = timer.elapsed_ms()
+            logger.error(f"GitHub code search error: {e}")
+            logger.debug(traceback.format_exc())
+            return ToolResponse.error(
+                tool_name="github_search_code",
+                error=str(e),
+                duration_ms=duration_ms
+            ).to_json()
+
+
+@function_tool
+def github_search_code(query: str, path: Optional[str] = None) -> str:
+    """Search code in the GitHub repository.
+
+    Use this when users ask about code implementation, where a function is used,
+    or want to find specific code patterns.
+
+    Args:
+        query: Code search query (e.g., "def authenticate", "TODO", "API_KEY")
+        path: Optional path to limit search (e.g., "src/", "tests/")
+
+    Returns:
+        JSON string with code search results including file paths and URLs.
+    """
+    return github_search_code_impl(query, path)
+
+
+def github_list_commits_impl(since_days: int = 7, author: Optional[str] = None) -> str:
+    """Implementation of GitHub commits listing.
+
+    Args:
+        since_days: Number of days to look back (default: 7)
+        author: Optional GitHub username to filter commits by author
+
+    Returns:
+        JSON string with list of commits
+    """
+    if not repo:
+        return json.dumps({
+            "type": "error",
+            "error": "GitHub repository not configured."
+        })
+
+    try:
+        since = datetime.now() - timedelta(days=since_days)
+
+        # Get commits
+        if author:
+            commits = repo.get_commits(author=author, since=since)
+        else:
+            commits = repo.get_commits(since=since)
+
+        results = []
+        for commit in commits[:30]:  # Limit to 30 commits
+            results.append({
+                "sha": commit.sha[:8],  # Short SHA
+                "message": commit.commit.message.split('\n')[0],  # First line only
+                "author": commit.commit.author.name if commit.commit.author else "unknown",
+                "author_login": commit.author.login if commit.author else None,
+                "date": commit.commit.author.date.isoformat() if commit.commit.author else None,
+                "html_url": commit.html_url,
+            })
+
+        return json.dumps({
+            "type": "github_commits_result",
+            "since_days": since_days,
+            "author": author,
+            "count": len(results),
+            "commits": results,
+        })
+
+    except GithubException as e:
+        logger.error(f"GitHub API error: {e}")
+        logger.debug(traceback.format_exc())
+        error_msg = e.data.get('message', str(e)) if hasattr(e, 'data') and e.data else str(e)
+        return json.dumps({
+            "type": "error",
+            "error": f"GitHub API error: {error_msg}"
+        })
+    except Exception as e:
+        logger.error(f"Error listing commits: {e}")
+        logger.debug(traceback.format_exc())
+        return json.dumps({"type": "error", "error": str(e)})
+
+
+@function_tool
+def github_list_commits(since_days: int = 7, author: Optional[str] = None) -> str:
+    """List recent commits in the repository.
+
+    Use this when users ask about recent changes, what was committed, or
+    a specific person's commit activity.
+
+    Args:
+        since_days: Number of days to look back (default: 7)
+        author: Optional GitHub username to filter commits by author
+
+    Returns:
+        JSON string with list of commits including SHA, message, author, date, URL.
+    """
+    return github_list_commits_impl(since_days, author)
+
+
+def github_get_user_activity_impl(username: str, since_days: int = 7) -> str:
+    """Implementation of GitHub user activity lookup.
+
+    Args:
+        username: GitHub username
+        since_days: Number of days to look back (default: 7)
+
+    Returns:
+        JSON string with user's recent PRs and issues
+    """
+    if not gh or not repo:
+        return json.dumps({
+            "type": "error",
+            "error": "GitHub not configured."
+        })
+
+    try:
+        since = datetime.now() - timedelta(days=since_days)
+
+        # PRs created by user
+        prs_created_query = f"repo:{GITHUB_REPO} author:{username} is:pr created:>={since.date().isoformat()}"
+        prs_created = gh.search_issues(prs_created_query)
+
+        prs_created_list = []
+        for pr in prs_created[:10]:
+            prs_created_list.append({
+                "number": pr.number,
+                "title": pr.title,
+                "state": pr.state,
+                "created_at": pr.created_at.isoformat(),
+                "html_url": pr.html_url,
+            })
+
+        # Issues created or commented on
+        issues_query = f"repo:{GITHUB_REPO} involves:{username} is:issue created:>={since.date().isoformat()}"
+        issues = gh.search_issues(issues_query)
+
+        issues_list = []
+        for issue in issues[:10]:
+            issues_list.append({
+                "number": issue.number,
+                "title": issue.title,
+                "state": issue.state,
+                "created_at": issue.created_at.isoformat(),
+                "html_url": issue.html_url,
+            })
+
+        result = {
+            "type": "github_user_activity",
+            "username": username,
+            "since_days": since_days,
+            "prs_created": prs_created_list,
+            "prs_created_count": prs_created.totalCount,
+            "issues_involved": issues_list,
+            "issues_involved_count": issues.totalCount,
+        }
+
+        return json.dumps(result)
+
+    except GithubException as e:
+        logger.error(f"GitHub API error: {e}")
+        logger.debug(traceback.format_exc())
+        error_msg = e.data.get('message', str(e)) if hasattr(e, 'data') and e.data else str(e)
+        return json.dumps({
+            "type": "error",
+            "error": f"GitHub API error: {error_msg}"
+        })
+    except Exception as e:
+        logger.error(f"Error getting user activity: {e}")
+        logger.debug(traceback.format_exc())
+        return json.dumps({"type": "error", "error": str(e)})
+
+
+@function_tool
+def github_get_user_activity(username: str, since_days: int = 7) -> str:
+    """Get a user's recent GitHub activity including PRs and issues.
+
+    Use this when users ask "What has Alice been working on?" or want to see
+    a team member's recent GitHub contributions.
+
+    Args:
+        username: GitHub username
+        since_days: Number of days to look back (default: 7)
+
+    Returns:
+        JSON string with user's recent PRs created and issues worked on.
+    """
+    return github_get_user_activity_impl(username, since_days)

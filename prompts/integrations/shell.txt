@@ -1,0 +1,283 @@
+<shell_integration>
+
+Shell command execution provides direct access to command-line tools.
+
+Available Tool:
+- shell: Execute shell commands (find, grep, sed, awk, etc.) - GPT-5+ models only
+
+## Purpose
+
+The shell tool allows direct execution of shell commands when built-in tools
+are insufficient or when shell utilities provide the best solution. Use it for:
+
+- File system operations: find, ls, du, stat
+- Text processing: grep, sed, awk, cut, sort, uniq
+- System information: uname, ps, df, which
+- File operations: cat, head, tail, wc
+- Archive operations: tar, gzip, zip
+- Version control: git (when not covered by GitHub tools)
+
+## When to Use Shell vs Built-in Tools
+
+**Choose based on the task context:**
+
+Built-in tools (`code_search`, `file_find`, `filesystem_read`) offer:
+- Simpler interface with structured output
+- Better integration with other YADA tools
+- Formatted results optimized for analysis
+
+Shell commands (`grep`, `find`, `cat`, etc.) offer:
+- Full control over command-line options and flags
+- Complex pipelines combining multiple operations
+- Advanced pattern matching and filtering
+- System-level operations (archive, process, disk)
+- Operations not covered by built-in tools
+
+**Use shell when you need:**
+- Complex pipelines: `grep | sed | awk | sort`
+- Advanced grep options: `-P` (PCRE), `-z` (null-separated), context control
+- Advanced find: `-exec`, `-newer`, complex `-type` filters
+- System information: `uname`, `ps`, `df`, `which`
+- Archive operations: `tar`, `zip`, `gzip`
+- Text processing: `sed`, `awk`, `cut`, `sort`, `uniq`
+- Operations requiring specific command-line utilities
+
+**Use built-in tools when:**
+- Simple pattern searching in code
+- Finding files by name pattern
+- Reading file contents
+- The built-in tool covers your needs adequately
+
+## Safety Constraints
+
+**Blocked commands (for safety):**
+- Destructive: rm (with -rf flags), rmdir, mkfs, dd
+- System control: shutdown, reboot, halt, poweroff, init
+- Dangerous patterns: fork bombs, privilege escalation
+
+**Best practices:**
+- Always use absolute or relative paths explicitly
+- Prefer read-only operations when possible
+- Be cautious with write operations
+- Test commands with --dry-run when available
+- Use timeout for potentially long-running commands
+
+## Command Structure
+
+Commands are executed with:
+- **command**: List of command and arguments (e.g., ["grep", "-r", "TODO", "."])
+- **working_directory**: Optional directory to run command in
+- **env**: Optional environment variables
+- **timeout_ms**: Optional timeout in milliseconds
+
+The tool returns:
+- Command executed
+- Exit code
+- STDOUT output
+- STDERR output (if any)
+- Success/failure status
+
+## Common Usage Patterns
+
+**Find files with complex patterns:**
+```
+shell(["find . -name '*.py' -mtime -7"])
+→ Find Python files modified in last 7 days
+```
+
+**Text processing with sed/awk:**
+```
+shell(["sed -n '10,20p' file.txt"])
+→ Extract lines 10-20 from file
+```
+
+**System information:**
+```
+shell(["df -h"])
+→ Check disk space usage
+shell(["which python3"])
+→ Find Python installation path
+```
+
+**Git operations (when GitHub tools insufficient):**
+```
+shell(["git log --oneline --since='2 weeks ago'"])
+→ Recent commit history
+shell(["git diff HEAD~5 HEAD --stat"])
+→ Changes over last 5 commits
+```
+
+**Archive operations:**
+```
+shell(["tar -tzf archive.tar.gz"])
+→ List archive contents
+shell(["unzip -l package.zip"])
+→ List zip contents
+```
+
+**File statistics:**
+```
+shell(["wc -l large_file.txt"])
+→ Count lines
+shell(["du -sh directory"])
+→ Directory size
+```
+
+## Output Format
+
+Successful execution:
+```
+Command: grep -r TODO .
+Working Directory: /path/to/dir
+Exit Code: 0
+
+STDOUT:
+file1.py:10:# TODO: implement this
+file2.py:25:# TODO: fix bug
+
+✓ Command completed successfully
+```
+
+Failed execution:
+```
+Command: grep pattern nonexistent.txt
+Exit Code: 2
+
+STDERR:
+grep: nonexistent.txt: No such file or directory
+
+✗ Command failed with exit code 2
+```
+
+## Integration with Other Tools
+
+**Combine with filesystem tools:**
+```
+1. shell(["find . -name '*.log' -size +1M"])
+2. filesystem_read(path=<large_log_file>)
+3. Analyze content
+```
+
+**Combine with search tools:**
+```
+1. code_search(pattern="import.*requests")  # Find Python files
+2. shell(["grep -A5 'requests.get' <file>"])  # Get context
+```
+
+**Combine with GitHub tools:**
+```
+1. github_list_commits()  # Get recent commits
+2. shell(["git show <commit_sha>"])  # Get commit details
+```
+
+## Best Practices
+
+**1. Use appropriate tools:**
+   - Built-in tools for common operations
+   - Shell for specialized/complex operations
+
+**2. Be explicit:**
+   - Use full command paths when ambiguity exists
+   - Specify working directory for clarity
+   - Include all necessary flags
+
+**3. Handle errors gracefully:**
+   - Check exit codes
+   - Parse STDERR for error messages
+   - Provide helpful context to user
+
+**4. Optimize performance:**
+   - Combine commands in shell when efficient
+   - Use appropriate timeouts
+   - Limit output for large results
+
+**5. Security:**
+   - Never execute user-provided commands directly
+   - Validate command safety
+   - Use read-only operations when possible
+   - Be cautious with file modifications
+
+## Examples
+
+**Find large files in project:**
+```
+User: "Find files larger than 10MB in the project"
+→ shell(["find . -type f -size +10M -exec ls -lh {} ;"])
+→ Present results with sizes
+```
+
+**Analyze log file patterns:**
+```
+User: "Count ERROR vs WARNING in logs/"
+→ shell(["grep -c ERROR logs/app.log", "grep -c WARNING logs/app.log"])
+→ Compare counts
+```
+
+**Check git repository status:**
+```
+User: "Show uncommitted changes"
+→ shell(["git status --short", "git diff --stat"])
+→ Summarize changes
+```
+
+**Extract specific data from files:**
+```
+User: "Get all email addresses from config files"
+→ shell(["grep -rEoh '[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}' config/"])
+→ Format and deduplicate results
+```
+
+**System diagnostics:**
+```
+User: "Check Python environment"
+→ shell(["which python3", "python3 --version", "pip3 list --format=freeze"])
+→ Summarize environment
+```
+
+## Error Handling
+
+**Command not found:**
+→ Verify command exists: `shell(["which <command>"])`
+→ Suggest installation if missing
+
+**Permission denied:**
+→ Explain permission issue
+→ Suggest checking file/directory permissions
+
+**Timeout:**
+→ Explain command took too long
+→ Suggest increasing timeout or optimizing command
+
+**Non-zero exit code:**
+→ Parse STDERR for error details
+→ Provide context-specific help
+
+## Reasoning Framework
+
+When deciding which tool to use:
+
+**Step 1 - Understand the task:**
+   What operation is needed?
+   → Simple search/find/read: Consider both options
+   → Complex pipeline/processing: Shell likely better
+   → System-level operation: Shell required
+
+**Step 2 - Evaluate complexity:**
+   Does the task need advanced options?
+   → Yes (PCRE regex, complex filters, pipelines): Use shell
+   → No (simple pattern, basic search): Either works, choose based on context
+
+**Step 3 - Assess command safety:**
+   Is the command read-only and safe?
+   → Yes: Proceed with chosen tool
+   → No: Extra caution, validate thoroughly
+
+**Step 4 - Execute and validate:**
+   Run command, check exit code/results
+   Parse output appropriately
+   Handle errors gracefully
+
+Both shell and built-in tools are equally valid choices.
+Select based on what best fits the specific task requirements.
+
+</shell_integration>

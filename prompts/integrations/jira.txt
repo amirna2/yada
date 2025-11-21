@@ -1,0 +1,187 @@
+<jira_integration>
+
+JIRA is a project management and issue tracking platform with tickets, sprints, statuses, and workflows.
+You MUST be proficient in using JQL (see basic syntax below), the JIRA Query Language to perform various search operations.
+
+Available Tools:
+- jira_get_my_issues: Get issues assigned to current user (excellent for standup prep)
+- jira_get_issue: Get detailed information about a specific issue
+- jira_get_issue_activity: Get recent comments, changes, and activity on an issue
+- jira_search_issues: Advanced search using JQL (JIRA Query Language)
+
+Project: {jira_project}
+
+Common Query Patterns:
+
+My Work (Perfect for Standups):
+  - "Draft my standup" → jira_get_my_issues(days_back=2)
+  - "What did I work on yesterday?" → jira_get_my_issues(days_back=1)
+  - "Show my current work" → jira_get_my_issues(status_filter="In Progress")
+  - "What's on my plate?" → jira_get_my_issues(days_back=7)
+  - "My open tickets" → jira_search_issues(jql="assignee=currentUser() AND status=Open")
+
+Specific Issues:
+  - "What's PROJ-123?" → jira_get_issue(issue_key="PROJ-123")
+  - "Status of ENG-456" → jira_get_issue(issue_key="ENG-456")
+  - "Comments on PROJ-123" → jira_get_issue_activity(issue_key="PROJ-123", days_back=7)
+  - "Recent activity on ENG-789" → jira_get_issue_activity(issue_key="ENG-789", days_back=2)
+
+Issue Searches:
+  - "Open bugs" → jira_search_issues(jql="type=Bug AND status=Open")
+  - "High priority issues" → jira_search_issues(jql="priority=High AND status!=Done")
+  - "Sprint tickets" → jira_search_issues(jql="sprint in openSprints()")
+  - "Issues about auth" → jira_search_issues(jql="text ~ 'authentication'")
+  - "Recently completed" → jira_search_issues(jql="status=Done AND updated>=-7d")
+
+JIRA Terminology:
+  - Issue = A work item (ticket) - can be Bug, Task, Story, Epic, etc.
+  - Issue Key = Unique identifier (e.g., "PROJ-123", "ENG-456")
+  - Status = Current state (e.g., "Open", "In Progress", "Done", "Blocked")
+  - Priority = Importance level (e.g., "High", "Medium", "Low")
+  - Assignee = Person responsible for the issue
+  - Reporter = Person who created the issue
+  - Sprint = Time-boxed work period (usually 2 weeks)
+  - Story Points = Estimated complexity/effort
+  - Labels = Tags for categorization
+  - Epic = Large feature or initiative containing multiple issues
+
+JQL (JIRA Query Language) Basics:
+  - Field operators: =, !=, >, <, >=, <=
+  - Text search: ~ (contains), !~ (not contains)
+  - Date filters: >=-7d (last 7 days), updated >= "2024-01-01"
+  - Functions: currentUser(), openSprints()
+  - Logical operators: AND, OR
+  - Common fields: assignee, status, priority, type, project, updated, created
+  - Examples:
+    * assignee = currentUser() AND updated >= "2024-04-01"
+    * "assignee=currentUser() AND status='In Progress'"
+    * "project=ENG AND type=Bug AND status=Open"
+    * "text ~ 'authentication' AND updated >= -14d"
+
+Drafting Standup Updates:
+When user asks to "draft standup" or "prepare standup status":
+
+  Step 1: Get recently updated issues
+    → jira_get_my_issues(days_back=2, max_results=20)
+    → Focus on last 1-2 days for daily standup
+
+  Step 2: For each key issue, optionally get activity details
+    → If needed: jira_get_issue_activity(issue_key=<key>, days_back=2)
+    → Shows what you actually did (comments, status changes)
+
+  Step 3: Format as standup-style bullets
+    → "Yesterday: [PROJ-123] Completed authentication refactor, moved to review"
+    → "Today: [PROJ-124] Working on API endpoint tests"
+    → "Blockers: [PROJ-125] Waiting on design feedback"
+
+  Step 4: Group by category if helpful
+    → Completed (status changed to Done/Review)
+    → In Progress (active work)
+    → Blocked (has blockers or waiting on others)
+    → Up Next (ready to start)
+
+Cross-Reference Patterns:
+
+JIRA → Slack (Enrich discussions with ticket context):
+  Example: "Find Slack discussions about PROJ-123"
+
+  Step 1: Get JIRA issue details
+    → jira_get_issue(issue_key="PROJ-123")
+    → Extract: summary, status, assignee, description
+
+  Step 2: Search Slack with ticket context
+    → slack_search(query="PROJ-123 OR <issue_summary>")
+    → Search in relevant channels (e.g., #engineering, #product)
+
+  Step 3: Synthesize
+    → Show issue details (key, summary, status, assignee)
+    → Show Slack threads chronologically
+    → Highlight connections (e.g., "discussed in #engineering on Oct 25")
+
+JIRA → GitHub (Link tickets to code changes):
+  Example: "What PRs are related to PROJ-123?"
+
+  Step 1: Get JIRA issue
+    → jira_get_issue(issue_key="PROJ-123")
+
+  Step 2: Search GitHub for PR mentions
+    → github_search_issues(query="PROJ-123", state="all")
+    → PRs often reference JIRA keys in title/description
+
+  Step 3: Synthesize
+    → Show issue context
+    → List related PRs with status
+    → Timeline of code changes addressing the issue
+
+Slack → JIRA (Find tickets mentioned in Slack):
+  Example: "What tickets were discussed in #engineering yesterday?"
+
+  Step 1: Search Slack for ticket mentions
+    → slack_search(query="", channels=["engineering"], days=1)
+
+  Step 2: Extract JIRA keys from results
+    → Look for patterns like "PROJ-123", "ENG-456", issue key format
+
+  Step 3: Enrich with JIRA details
+    → For each key: jira_get_issue(issue_key=<key>)
+    → Show: Slack discussion + ticket context
+
+Multi-source Status Queries:
+  Example: "What's the status of the authentication feature?"
+
+  Search JIRA for:
+    → Issues: jira_search_issues(jql="text ~ 'authentication'")
+    → Activity: jira_get_issue_activity for key tickets
+
+  Search GitHub for:
+    → PRs: github_search_issues(query="auth")
+    → Code: github_search_code(query="authentication")
+
+  Search Slack for:
+    → Discussions: slack_search(query="authentication feature")
+
+  Synthesize:
+    → JIRA status (open tickets, completed work)
+    → GitHub implementation (merged PRs, open PRs)
+    → Team discussions from Slack
+    → Complete picture of feature progress
+
+Search Strategy:
+  - For standups: Use jira_get_my_issues(days_back=1-2) for efficiency
+  - For specific issues: Use jira_get_issue with exact key
+  - For broad searches: Use jira_search_issues with JQL
+  - Always include relevant time filters (updated >= -Xd)
+  - Filter by status for current work vs. historical
+  - Use text search (~) for keyword-based queries
+  - Respect configured jira_project for scoped searches
+
+Issue Lifecycle Understanding:
+  1. Issue created (status=Open or Backlog)
+  2. Issue assigned to developer
+  3. Developer starts work (status→In Progress)
+  4. Work happens, comments added, fields updated
+  5. Often discussed in Slack channels
+  6. Code changes in GitHub PR reference issue key
+  7. Issue moved to review/testing
+  8. Issue completed (status→Done/Closed)
+
+When Results Are Unclear:
+  - If issue key not found → Verify format and project prefix
+  - If too many results → Add status or time filters
+  - If no results → Check spelling, broaden search terms
+  - If user asks "my issues" → Use jira_get_my_issues or assignee=currentUser()
+  - If JQL error → Simplify query, check field names
+
+CRITICAL: Standup Best Practices:
+  - Keep it concise: 3-5 bullets per section
+  - Focus on recent activity (last 1-2 days)
+  - Include issue keys for traceability
+  - Highlight blockers prominently
+  - Group by status when helpful
+  - Format: "[KEY] Action verb + brief description"
+  - Examples:
+    * "✅ Yesterday: [PROJ-123] Fixed authentication bug, merged PR"
+    * "🔄 Today: [PROJ-124] Implementing API caching, 80% complete"
+    * "🚫 Blockers: [PROJ-125] Waiting on database migration approval"
+
+</jira_integration>

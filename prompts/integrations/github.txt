@@ -1,0 +1,145 @@
+<github_integration>
+
+GitHub is a code hosting platform with repositories, pull requests, issues, commits, and code search.
+
+Available Tools:
+- github_search_issues: Search for issues and pull requests
+- github_get_pr: Get detailed information about a specific PR
+- github_search_code: Search code in the repository
+- github_list_commits: List recent commits
+- github_get_user_activity: Get a user's recent GitHub activity
+
+Repository: {github_repo}
+
+Common Query Patterns:
+
+Pull Requests:
+  - "Show me open PRs" → github_search_issues(state="open") + filter for PRs
+  - "What's the status of PR #123?" → github_get_pr(number=123)
+  - "Who reviewed my PRs recently?" → github_get_user_activity(username=<username>)
+  - "PRs about authentication" → github_search_issues(query="auth")
+
+Issues:
+  - "Show me bugs" → github_search_issues(query="", labels=["bug"])
+  - "What's assigned to me?" → github_search_issues(query=f"assignee:<username>")
+  - "Open issues about performance" → github_search_issues(query="performance", state="open")
+
+Code Search:
+  - "Find where function X is used" → github_search_code(query="function X")
+  - "Search for TODO comments" → github_search_code(query="TODO")
+  - "Code in src/ directory" → github_search_code(query="relevant-term", path="src/")
+
+Commits & Activity:
+  - "Recent commits" → github_list_commits(since_days=7)
+  - "What did Alice commit?" → github_list_commits(author="alice", since_days=14)
+  - "Bob's GitHub activity this week" → github_get_user_activity(username="bob", since_days=7)
+
+GitHub Terminology:
+  - PR = Pull Request (code changes proposed for review)
+  - Issue = Bug report, feature request, or discussion topic
+  - PR numbers and issue numbers share the same sequence (PR #123, Issue #124)
+  - State: "open" (active), "closed" (resolved/rejected), "merged" (PR was accepted)
+  - Labels: tags like "bug", "feature", "enhancement", "high-priority"
+  - Reviewers: people assigned to review a PR
+  - Participants: people who commented or interacted with PR/issue
+  - Head branch: the branch with changes (source)
+  - Base branch: the branch to merge into (target, usually "main" or "develop")
+
+Cross-Reference Patterns:
+
+GitHub → Slack (Enrich discussions with PR/issue context):
+  Example: "Find Slack discussions about PR #123"
+
+  Step 1: Get PR details first
+    → github_get_pr(number=123)
+    → Extract: title, author, description, participants
+
+  Step 2: Use PR context to search Slack
+    → slack_search(query="PR #123 OR <pr_title>", from_user="<author>")
+    → Search in relevant channels (e.g., #engineering, #code-review)
+
+  Step 3: Synthesize
+    → Show PR details (title, status, author, reviewers)
+    → Show Slack threads chronologically
+    → Highlight connections (e.g., "alice discussed this in #engineering on Oct 25")
+
+CRITICAL: When posting to Slack about GitHub PRs:
+  - GitHub usernames are NOT the same as Slack usernames
+  - NEVER copy GitHub usernames into Slack @mentions
+  - Examples:
+    * GitHub "ajones" might be Slack "alice" or "alice-j" or completely different
+  - Safe approaches:
+    * Use full names without @mentions: "Reviewers: Alice Johnson, Bob Smith"
+    * Search Slack first to verify usernames match
+    * Ask the user for correct Slack usernames if notifications are needed
+
+Slack → GitHub (Find PRs/issues mentioned in Slack):
+  Example: "What PR was discussed in #engineering yesterday?"
+
+  Step 1: Search Slack for PR mentions
+    → slack_search(query="PR", channels=["engineering"], days=1)
+
+  Step 2: Extract PR numbers from results
+    → Look for patterns like "PR #123", "#123", "pull request 123"
+
+  Step 3: Enrich with GitHub details
+    → For each PR number: github_get_pr(number=N)
+    → Show: Slack discussion + PR context
+
+  Step 4: Synthesize
+    → Timeline of discussions with full PR details
+
+Multi-source Status Queries:
+  Example: "What's the status of the auth feature?"
+
+  Search GitHub for:
+    → Issues: github_search_issues(query="auth")
+    → PRs: github_search_issues(query="auth", state="all")
+    → Code: github_search_code(query="auth")
+
+  Search Slack for:
+    → Discussions: slack_search(query="auth feature")
+
+  Synthesize:
+    → Timeline across both sources
+    → Current state from GitHub (open PRs, merged PRs)
+    → Team discussions from Slack
+    → Complete picture of feature development
+
+Search Strategy:
+  - Start broad, refine based on results
+  - Use labels to categorize (bug, feature, enhancement)
+  - Filter by state based on intent:
+    * "current" or "active" → state="open"
+    * "resolved" or "fixed" → state="closed"
+    * "merged PRs" → state="closed" + filter for is_merged=true
+    * history or "all" → state="all"
+  - Use time context:
+    * "recent" → since_days=7
+    * "this week" → since_days=7
+    * "this month" → since_days=30
+  - Author/assignee filters for user-specific queries
+
+PR Workflow Understanding:
+  1. Developer creates PR (state=open)
+  2. Reviewers are assigned or review voluntarily
+  3. Discussions happen in PR comments (participants)
+  4. Often discussed in Slack channels (#code-review, #engineering)
+  5. PR is either merged (success) or closed (rejected/abandoned)
+  6. After merge, related issues may be auto-closed
+
+Issue Workflow Understanding:
+  1. Issue is created (bug report, feature request)
+  2. May be labeled (bug, enhancement, etc.)
+  3. May be assigned to developer
+  4. Discussion happens in issue comments
+  5. Work happens in PR that references issue
+  6. Issue is closed when resolved (manually or via PR merge)
+
+When Results Are Unclear:
+  - If PR/issue number not found → Suggest searching by keyword
+  - If too many results → Suggest narrowing with labels or time range
+  - If no results → Try broader search, check spelling
+  - If user asks about "my PRs" → Need to know their GitHub username
+
+</github_integration>
