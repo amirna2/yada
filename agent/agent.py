@@ -47,7 +47,7 @@ from tools.search import (
     code_search,
     file_find,
 )
-from tools.shell import shell_tool
+from tools.shell import shell_tool, bash_execute
 from utils.config import Settings, YADA_WORKSPACE
 from utils.promptkit import load_prompt_modules
 
@@ -122,7 +122,14 @@ def create_yada_agent(settings: Settings) -> Agent:
         Agent configured with modular prompts and appropriate tools.
     """
 
-    # Load modular prompts
+    # Validate settings first
+    if settings is None or not settings.is_configured:
+        raise ValueError("Settings are not properly configured or missing.")
+
+    # Get chat model configuration early to determine which prompt modules to load
+    chat_model = settings.model_configs.get("chat")
+
+    # Load modular prompts - conditionally include shell.txt based on model capabilities
     prompt_modules = [
         "core.txt",
         "integrations/slack.txt",
@@ -130,9 +137,15 @@ def create_yada_agent(settings: Settings) -> Agent:
         "integrations/jira.txt",
         "integrations/filesystem.txt",
         "integrations/search.txt",
-        "integrations/shell.txt",
         "integrations/debugging.txt",
     ]
+
+    # Only load shell.txt if the model supports OpenAI's native ShellTool
+    if chat_model.shell_tool_enabled:
+        prompt_modules.insert(-1, "integrations/shell.txt")  # Insert before debugging.txt
+
+    # Always load bash.txt for our custom bash_execute tool (works with all models)
+    prompt_modules.insert(-1, "integrations/bash.txt")  # Insert before debugging.txt
 
     # Prepare template variables
     template_vars = {
@@ -146,7 +159,7 @@ def create_yada_agent(settings: Settings) -> Agent:
     # Compose final prompt with variable injection
     instructions = load_prompt_modules(prompt_modules, template_vars)
 
-    # All tools (Slack + GitHub + JIRA + Memory + Filesystem + Search + Shell)
+    # All tools (Slack + GitHub + JIRA + Memory + Filesystem + Search + Shell + Bash)
     tools = [
         # Slack
         slack_search,       # Search messages by keywords, user, channel
@@ -176,14 +189,9 @@ def create_yada_agent(settings: Settings) -> Agent:
         # Search
         code_search,         # Search file contents with rg/grep
         file_find,           # Find files by name pattern
+        # Bash execution (works with all models)
+        bash_execute,        # Execute shell commands (git, system, etc.)
     ]
-
-    # Validate settings
-    if settings is None or not settings.is_configured:
-        raise ValueError("Settings are not properly configured or missing.")
-
-    # Get chat model configuration
-    chat_model = settings.model_configs.get("chat")
 
     # Add shell tool if enabled for this specific model
     if chat_model.shell_tool_enabled:

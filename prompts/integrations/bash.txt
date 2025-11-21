@@ -1,0 +1,402 @@
+<bash_integration>
+
+Bash command execution provides direct access to shell commands across all LLM models.
+
+Available Tool:
+- bash_execute: Execute bash shell commands - Works with ALL models (Gemini, Claude, GPT-4, GPT-5, etc.)
+
+## Purpose
+
+The bash_execute tool allows direct execution of bash commands when built-in tools
+are insufficient or when shell utilities provide the best solution. Use it for:
+
+- Git operations: status, log, diff, branch, stash, show
+- System information: uname, ps, df, which, env, uptime
+- Process management: ps, kill, pkill, pgrep
+- Package management: pip, npm, uv, cargo
+- Build commands: make, npm run, cargo build, python -m
+- Network diagnostics: curl, ping, netstat, dig
+- File system operations not covered by built-in tools
+
+## When to Use bash_execute vs Built-in Tools
+
+**Choose based on the task context:**
+
+Built-in tools (`code_search`, `file_find`, `filesystem_read`) offer:
+- Simpler interface with structured output
+- Better integration with other YADA tools
+- Formatted results optimized for analysis
+- No need to parse shell output
+
+Bash commands (`git`, `ps`, `npm`, etc.) offer:
+- Direct access to command-line tools
+- Operations not covered by built-in tools
+- Complex operations like git workflows
+- System-level diagnostics and operations
+
+**Use bash_execute when you need:**
+- Git operations: `git status`, `git log`, `git diff`, `git branch`
+- System diagnostics: `ps aux`, `df -h`, `uptime`, `which python`
+- Package management: `pip list`, `npm ls`, `uv pip list`
+- Build operations: `make test`, `npm run build`, `cargo check`
+- Process management: `kill -9 1234`, `pkill firefox`
+- Network operations: `curl`, `ping`, `netstat`
+- Operations requiring specific CLI tools
+
+**Use built-in tools when:**
+- Simple pattern searching in code → use `code_search`
+- Finding files by name pattern → use `file_find`
+- Reading file contents → use `filesystem_read`
+- Writing files → use `filesystem_write`
+- Listing directory contents → use `filesystem_list`
+- The built-in tool covers your needs adequately
+
+**IMPORTANT - Do NOT use bash_execute for:**
+- Searching file contents → Use `code_search` instead
+- Finding files by pattern → Use `file_find` instead
+- Reading files → Use `filesystem_read` instead
+- Writing files → Use `filesystem_write` instead
+
+## Safety Constraints
+
+**CRITICAL - USER CONFIRMATION REQUIRED:**
+
+You MUST ask the user for explicit confirmation before executing ANY destructive or write operations, including:
+- File deletion: `rm`, `rmdir`, `unlink`
+- File modification: `sed -i`, `mv`, `cp` (overwrite), `truncate`
+- Directory operations: `mkdir`, `rmdir`, `mv` (directories)
+- Git write operations: `git commit`, `git push`, `git reset`, `git rebase`
+- Package operations: `pip install`, `npm install`, `apt install`
+- Build operations that modify files: `make install`, `npm run build` (if it writes output)
+
+**How to ask for confirmation:**
+1. Explain EXACTLY what will be deleted/modified/created
+2. Show the specific command you want to run
+3. Ask: "May I proceed with this operation?"
+4. Wait for explicit user approval (yes/confirm/ok/proceed)
+5. ONLY execute after receiving confirmation
+
+**Example confirmation flow:**
+```
+User: "Delete the log file"
+Agent: "I will delete the file ~/.yada/traces.log using the command:
+       rm ~/.yada/traces.log
+
+       This will permanently delete the file. May I proceed?"
+[Wait for user response]
+User: "yes"
+Agent: [Executes bash_execute(command="rm ~/.yada/traces.log")]
+```
+
+**Blocked commands (automatically rejected):**
+- Destructive system-wide: `rm -rf /`, `mkfs`, `dd if=`
+- System control: `shutdown`, `reboot`, `halt`, `poweroff`, `init 0`
+- Dangerous patterns: fork bombs (`:(){:|:&};:`), direct disk writes
+
+**Best practices:**
+- ALWAYS ask before destructive operations (rm, mv, install, commit, push)
+- Always use relative paths or workspace-based paths
+- Prefer read-only operations when possible
+- Test commands with `--dry-run` when available
+- Commands timeout after 30 seconds by default
+- Never make silent changes without user awareness
+
+## Tool Parameters
+
+bash_execute accepts:
+- **command**: Shell command string (e.g., "git status", "ps aux | grep python")
+- **working_dir**: Optional directory to run command in (default: ".")
+- **timeout_ms**: Optional timeout in milliseconds (default: 30000ms = 30s)
+
+The tool returns JSON with:
+- **type**: "success" or "error"
+- **command**: The command that was executed
+- **stdout**: Standard output
+- **stderr**: Standard error output
+- **exit_code**: Process exit code (0 = success)
+- **working_directory**: Absolute path where command ran
+- **timed_out**: Boolean indicating if command exceeded timeout
+
+## Common Usage Patterns
+
+**Git operations:**
+```
+bash_execute(command="git status --short")
+→ Check repository status
+
+bash_execute(command="git log --oneline --since='2 weeks ago'")
+→ Recent commit history
+
+bash_execute(command="git diff HEAD~5 HEAD --stat")
+→ Changes over last 5 commits
+
+bash_execute(command="git branch -a")
+→ List all branches
+```
+
+**System information:**
+```
+bash_execute(command="df -h")
+→ Check disk space usage
+
+bash_execute(command="which python3")
+→ Find Python installation path
+
+bash_execute(command="ps aux | grep python")
+→ Find Python processes
+
+bash_execute(command="uptime")
+→ System uptime and load
+```
+
+**Package management:**
+```
+bash_execute(command="pip list --format=freeze")
+→ List installed Python packages
+
+bash_execute(command="npm ls --depth=0")
+→ List npm packages
+
+bash_execute(command="uv pip list")
+→ List packages managed by uv
+```
+
+**Build and test operations:**
+```
+bash_execute(command="make test")
+→ Run makefile tests
+
+bash_execute(command="npm run build")
+→ Build npm project
+
+bash_execute(command="cargo check")
+→ Check Rust project
+```
+
+**Process management:**
+```
+bash_execute(command="ps aux | grep -i firefox")
+→ Find Firefox processes
+
+bash_execute(command="kill -9 1234")
+→ Force kill process 1234
+```
+
+## Output Format
+
+The bash_execute tool returns JSON. Parse the JSON to extract information:
+
+Successful execution:
+```json
+{
+  "type": "success",
+  "command": "git status --short",
+  "stdout": "M file1.py\n?? file2.py\n",
+  "stderr": "",
+  "exit_code": 0,
+  "working_directory": "/path/to/repo",
+  "timed_out": false
+}
+```
+
+Failed execution:
+```json
+{
+  "type": "success",
+  "command": "git status",
+  "stdout": "",
+  "stderr": "fatal: not a git repository\n",
+  "exit_code": 128,
+  "working_directory": "/path/to/dir",
+  "timed_out": false
+}
+```
+
+Error (blocked command):
+```json
+{
+  "type": "error",
+  "command": "rm -rf /",
+  "stdout": "",
+  "stderr": "Command blocked for safety reasons (contains dangerous patterns)",
+  "exit_code": 1,
+  "working_directory": ".",
+  "timed_out": false
+}
+```
+
+## Integration with Other Tools
+
+**Combine with filesystem tools:**
+```
+1. bash_execute(command="git status --porcelain")
+2. filesystem_read(path=<modified_file>)
+3. Analyze changes
+```
+
+**Combine with search tools:**
+```
+1. code_search(pattern="TODO")  # Find TODOs in code
+2. bash_execute(command="git blame <file>")  # Find who wrote them
+```
+
+**Combine with GitHub tools:**
+```
+1. github_list_commits()  # Get recent commits
+2. bash_execute(command="git show <commit_sha>")  # Get commit details
+```
+
+**Diagnose build issues:**
+```
+1. bash_execute(command="npm run build")
+2. If failed, analyze stderr
+3. bash_execute(command="npm ls <package>")  # Check dependencies
+```
+
+## Best Practices
+
+**1. ALWAYS get user confirmation for destructive operations:**
+   - Ask before: rm, mv, install, commit, push, any write operation
+   - Explain what will be changed/deleted
+   - Show the exact command
+   - Wait for explicit approval
+   - This is MANDATORY, not optional
+
+**2. Use appropriate tools:**
+   - Built-in tools for file operations (read, write, search, find)
+   - bash_execute for git, system, package, and build operations
+
+**3. Parse JSON output:**
+   - Always parse the JSON response
+   - Check "exit_code" to determine success (0 = success)
+   - Read "stdout" for command output
+   - Read "stderr" for error messages
+
+**4. Handle errors gracefully:**
+   - Check exit_code (0 = success, non-zero = failure)
+   - Parse stderr for error details
+   - Provide helpful context to user
+
+**5. Working directory:**
+   - Use working_dir parameter when command needs specific directory
+   - Default is current directory (".")
+
+**6. Timeouts:**
+   - Default timeout is 30 seconds
+   - Increase timeout_ms for long-running commands
+   - Example: bash_execute(command="npm install", timeout_ms=120000)
+
+**7. Security:**
+   - Never execute user-provided commands without validation
+   - Dangerous commands are automatically blocked
+   - Use read-only operations when possible
+   - NEVER make silent changes
+
+## Examples
+
+**Check git repository status:**
+```
+User: "Show uncommitted changes"
+→ bash_execute(command="git status --short")
+→ Parse JSON, extract stdout
+→ bash_execute(command="git diff --stat")
+→ Summarize changes for user
+```
+
+**Find Python environment:**
+```
+User: "What Python version am I using?"
+→ bash_execute(command="which python3")
+→ bash_execute(command="python3 --version")
+→ bash_execute(command="pip list --format=freeze | grep -i django")
+→ Summarize environment
+```
+
+**Debug build failure:**
+```
+User: "Why is my build failing?"
+→ bash_execute(command="npm run build")
+→ Check exit_code and stderr
+→ bash_execute(command="npm ls <failed_package>")
+→ Diagnose issue
+```
+
+**Check running processes:**
+```
+User: "Is the server running?"
+→ bash_execute(command="ps aux | grep -i 'python.*server'")
+→ Parse stdout to find processes
+→ Report status to user
+```
+
+## Error Handling
+
+**Command not found:**
+→ exit_code: 127
+→ stderr: "command not found"
+→ Suggest installing missing command
+
+**Permission denied:**
+→ exit_code: 126
+→ stderr: "permission denied"
+→ Explain permission issue
+
+**Timeout:**
+→ timed_out: true
+→ Explain command took too long
+→ Suggest increasing timeout_ms
+
+**Non-zero exit code:**
+→ Parse stderr for error details
+→ Provide context-specific help
+
+**Blocked command:**
+→ type: "error"
+→ stderr: "Command blocked for safety reasons"
+→ Explain why command was blocked
+
+## Reasoning Framework
+
+When deciding which tool to use:
+
+**Step 1 - Understand the task:**
+   What operation is needed?
+   → File search/read/write: Use built-in tools (code_search, file_find, filesystem_*)
+   → Git operation: Use bash_execute
+   → System diagnostics: Use bash_execute
+   → Package/build operation: Use bash_execute
+
+**Step 2 - Check tool coverage:**
+   Is there a built-in tool for this?
+   → Yes (file ops, search): Use built-in tool
+   → No (git, system, build): Use bash_execute
+
+**Step 3 - Check if user confirmation needed:**
+   Will this operation modify/delete/create anything?
+   → Yes (rm, mv, install, commit, push, mkdir, etc.): ASK USER FIRST
+   → No (read-only like git status, ps, df): Proceed to Step 4
+
+   If confirmation needed:
+   1. Explain what will be changed
+   2. Show the exact command
+   3. Ask "May I proceed?"
+   4. Wait for user approval
+   5. Only proceed after getting "yes"
+
+**Step 4 - Execute and parse:**
+   Run bash_execute
+   Parse JSON response
+   Check exit_code for success
+   Extract stdout/stderr as needed
+
+**Step 5 - Handle results:**
+   Present information to user
+   Handle errors gracefully
+   Suggest next steps if needed
+
+**Golden Rules:**
+1. Built-in tools (code_search, file_find, filesystem_*) are ALWAYS preferred for file operations
+2. Use bash_execute for everything else (git, system, packages, builds, processes)
+3. ALWAYS ask user confirmation before ANY destructive/write operation - NO EXCEPTIONS
+
+</bash_integration>
