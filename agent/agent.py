@@ -47,7 +47,7 @@ from tools.search import (
     code_search,
     file_find,
 )
-from tools.shell import shell_tool, bash_execute
+from tools.shell import bash_execute
 from utils.config import Settings, YADA_WORKSPACE
 from utils.promptkit import load_prompt_modules
 
@@ -126,77 +126,112 @@ def create_yada_agent(settings: Settings) -> Agent:
     if settings is None or not settings.is_configured:
         raise ValueError("Settings are not properly configured or missing.")
 
-    # Get chat model configuration early to determine which prompt modules to load
+    # Get chat model configuration and integrations config
     chat_model = settings.model_configs.get("chat")
+    integrations = settings.integrations
 
-    # Load modular prompts - conditionally include shell.txt based on model capabilities
-    prompt_modules = [
-        "core.txt",
-        "integrations/slack.txt",
-        "integrations/github.txt",
-        "integrations/jira.txt",
-        "integrations/filesystem.txt",
-        "integrations/search.txt",
-        "integrations/debugging.txt",
-    ]
+    # Dynamic tool list and prompt modules
+    tools = []
+    prompt_modules = ["core.txt"]
 
-    # Only load shell.txt if the model supports OpenAI's native ShellTool
-    if chat_model.shell_tool_enabled:
-        prompt_modules.insert(-1, "integrations/shell.txt")  # Insert before debugging.txt
+    # Slack integration
+    if integrations.slack.enabled:
+        tools.extend([
+            slack_search,
+            slack_user_status,
+            slack_post_message,
+            slack_find_user,
+        ])
+        prompt_modules.append("integrations/slack.txt")
+        logger.info("Slack tools enabled")
 
-    # Always load bash.txt for our custom bash_execute tool (works with all models)
-    prompt_modules.insert(-1, "integrations/bash.txt")  # Insert before debugging.txt
+    # GitHub integration
+    if integrations.github.enabled:
+        tools.extend([
+            github_search_issues,
+            github_get_pr,
+            github_search_code,
+            github_list_commits,
+            github_get_user_activity,
+        ])
+        prompt_modules.append("integrations/github.txt")
+        logger.info("GitHub tools enabled")
 
-    # Prepare template variables
+    # JIRA integration
+    if integrations.jira.enabled:
+        tools.extend([
+            jira_get_my_issues,
+            jira_get_issue,
+            jira_get_issue_activity,
+            jira_search_issues,
+        ])
+        prompt_modules.append("integrations/jira.txt")
+        logger.info("JIRA tools enabled")
+
+    # Memory (always enabled - core capability)
+    tools.append(search_long_term_memory)
+    logger.info("Memory tools enabled (always on)")
+
+    # Filesystem integration
+    if integrations.filesystem.enabled:
+        tools.extend([
+            filesystem_write,
+            filesystem_read,
+            filesystem_read_pdf,
+            filesystem_append,
+            filesystem_list,
+            filesystem_info,
+        ])
+        prompt_modules.append("integrations/filesystem.txt")
+        logger.info("Filesystem tools enabled")
+
+    # Search integration
+    if integrations.search.enabled:
+        tools.extend([
+            code_search,
+            file_find,
+        ])
+        prompt_modules.append("integrations/search.txt")
+        logger.info("Search tools enabled")
+
+    # Shell integration
+    if integrations.shell.enabled:
+        tools.append(bash_execute)
+        prompt_modules.append("integrations/bash.txt")
+        logger.info("Shell tools enabled")
+
+    # Debugging (always last)
+    prompt_modules.append("integrations/debugging.txt")
+
+    # Build enabled integrations list for prompts
+    enabled_integrations = []
+    if integrations.slack.enabled:
+        enabled_integrations.append("Slack")
+    if integrations.github.enabled:
+        enabled_integrations.append("GitHub")
+    if integrations.jira.enabled:
+        enabled_integrations.append("JIRA")
+    if integrations.filesystem.enabled:
+        enabled_integrations.append("Filesystem")
+    if integrations.search.enabled:
+        enabled_integrations.append("Code Search")
+    if integrations.shell.enabled:
+        enabled_integrations.append("Shell")
+
+    integrations_text = ", ".join(enabled_integrations) if enabled_integrations else "memory"
+
+    # Template variables
     template_vars = {
-        "common_channels": ", ".join(COMMON_SLACK_CHANNELS),
+        "common_channels": ", ".join(COMMON_SLACK_CHANNELS) if integrations.slack.enabled else "",
         "slack_username": settings.slack_username,
         "github_repo": settings.github_repo or "not configured",
         "jira_project": settings.jira_project or "not configured",
-        "filesystem_workspace": str(settings.filesystem_workspace) if hasattr(settings, 'filesystem_workspace') and settings.filesystem_workspace else str(YADA_WORKSPACE),
+        "filesystem_workspace": str(settings.filesystem_workspace) if settings.filesystem_workspace else str(YADA_WORKSPACE),
+        "enabled_integrations": integrations_text,
     }
 
     # Compose final prompt with variable injection
     instructions = load_prompt_modules(prompt_modules, template_vars)
-
-    # All tools (Slack + GitHub + JIRA + Memory + Filesystem + Search + Shell + Bash)
-    tools = [
-        # Slack
-        slack_search,       # Search messages by keywords, user, channel
-        slack_user_status,  # Get user presence/status
-        slack_post_message, # Post messages with attribution
-        slack_find_user,    # Find Slack user by name (for cross-integration)
-        # GitHub
-        github_search_issues,     # Search issues and PRs
-        github_get_pr,            # Get detailed PR information
-        github_search_code,       # Search code in repository
-        github_list_commits,      # List recent commits
-        github_get_user_activity, # Get user's GitHub activity
-        # JIRA
-        jira_get_my_issues,       # Get issues assigned to current user
-        jira_get_issue,           # Get detailed issue information
-        jira_get_issue_activity,  # Get recent comments and changes
-        jira_search_issues,       # Advanced JQL search
-        # Memory
-        search_long_term_memory,  # Search long-term vector memory
-        # Filesystem
-        filesystem_write,    # Write/create files in workspace
-        filesystem_read,     # Read text files from workspace
-        filesystem_read_pdf, # Read and analyze PDF files with vision AI
-        filesystem_append,   # Append to existing files
-        filesystem_list,     # List directory contents
-        filesystem_info,     # Get file/directory metadata
-        # Search
-        code_search,         # Search file contents with rg/grep
-        file_find,           # Find files by name pattern
-        # Bash execution (works with all models)
-        bash_execute,        # Execute shell commands (git, system, etc.)
-    ]
-
-    # Add shell tool if enabled for this specific model
-    if chat_model.shell_tool_enabled:
-        print(f"Shell tool enabled for agent model {chat_model.model}")
-        tools.append(shell_tool)
 
     model_provider = chat_model.provider
     model_name = chat_model.model

@@ -95,7 +95,68 @@ class ModelConfig:
     reasoning: str | None = None
     max_output: int | None = None
     temperature: float | None = None
-    shell_tool_enabled: bool = False
+
+
+@dataclass
+class SlackConfig:
+    """Slack integration configuration."""
+    enabled: bool = True
+    user_token: str = ""
+    username: str = ""
+    use_deep_links: bool = False
+
+
+@dataclass
+class GitHubConfig:
+    """GitHub integration configuration."""
+    enabled: bool = True
+    token: str = ""
+    username: str = ""
+    repo: str = ""
+
+
+@dataclass
+class JiraConfig:
+    """JIRA integration configuration."""
+    enabled: bool = True
+    server: str = ""
+    email: str = ""
+    api_token: str = ""
+    project: str = ""
+
+
+@dataclass
+class FilesystemConfig:
+    """Filesystem integration configuration."""
+    enabled: bool = True
+    max_read_mb: int = 10
+    max_write_mb: int = 50
+
+
+@dataclass
+class SearchConfig:
+    """Search integration configuration."""
+    enabled: bool = True
+
+
+@dataclass
+class ShellConfig:
+    """Shell integration configuration."""
+    enabled: bool = True
+    working_dir: str = "."
+    deny_patterns: list[str] = field(default_factory=list)
+
+
+@dataclass
+class IntegrationsConfig:
+    """All integration configurations."""
+    slack: SlackConfig
+    github: GitHubConfig
+    jira: JiraConfig
+    filesystem: FilesystemConfig
+    search: SearchConfig
+    shell: ShellConfig
+
 
 @dataclass
 class Settings:
@@ -104,21 +165,8 @@ class Settings:
     Uses capability-based model configuration.
     """
 
-    # Slack integration (REQUIRED)
-    slack_user_token: str
-    slack_username: str = ""
-    slack_use_deep_links: bool = False
-
-    # GitHub integration (OPTIONAL)
-    github_token: str = ""
-    github_repo: str = ""
-    github_username: str = ""
-
-    # JIRA integration (OPTIONAL)
-    jira_server: str = ""
-    jira_email: str = ""
-    jira_api_token: str = ""
-    jira_project: str = ""
+    # Integrations
+    integrations: IntegrationsConfig
 
     # Application settings
     log_level: str = "INFO"
@@ -128,16 +176,7 @@ class Settings:
     theme_mode: str = "dark"  # "dark" or "light"
     trace_file: str = ""
     metrics_db_path: str = ""  # Defaults to ~/.yada/metrics.db
-
-    # Filesystem configuration
     filesystem_workspace: str = ""  # Defaults to ~/.yada/workspace
-    filesystem_max_read_mb: int = 10
-    filesystem_max_write_mb: int = 50
-
-    # Shell/operational codegen security controls
-    shell_enabled: bool = True
-    shell_working_dir: str = "."
-    shell_deny_patterns: list = field(default_factory=list)
 
     # Codegen controls
     codegen_mode: str = "operational-only"  # operational-only | disabled
@@ -151,23 +190,54 @@ class Settings:
     @property
     def is_configured(self) -> bool:
         """Check if all required configurations are set."""
-        return bool(self.slack_user_token and "chat" in self.model_configs)
+        return bool(self.integrations.slack.user_token and "chat" in self.model_configs)
 
     @property
     def is_github_configured(self) -> bool:
         """Check if GitHub integration is configured."""
-        return bool(self.github_token and self.github_repo)
+        return bool(self.integrations.github.token and self.integrations.github.repo)
 
     @property
     def is_jira_configured(self) -> bool:
         """Check if JIRA integration is configured."""
-        return bool(self.jira_server and self.jira_api_token)
+        return bool(self.integrations.jira.server and self.integrations.jira.api_token)
+
+    # Legacy properties for compatibility with existing code
+    @property
+    def slack_user_token(self) -> str:
+        return self.integrations.slack.user_token
 
     @property
-    def is_shell_tool_enabled(self) -> bool:
-        """Check if shell tool is enabled in settings."""
+    def slack_username(self) -> str:
+        return self.integrations.slack.username
 
-        return self.shell_enabled
+    @property
+    def github_token(self) -> str:
+        return self.integrations.github.token
+
+    @property
+    def github_repo(self) -> str:
+        return self.integrations.github.repo
+
+    @property
+    def github_username(self) -> str:
+        return self.integrations.github.username
+
+    @property
+    def jira_server(self) -> str:
+        return self.integrations.jira.server
+
+    @property
+    def jira_email(self) -> str:
+        return self.integrations.jira.email
+
+    @property
+    def jira_api_token(self) -> str:
+        return self.integrations.jira.api_token
+
+    @property
+    def jira_project(self) -> str:
+        return self.integrations.jira.project
 
 def _get_slack_username(token: str) -> str:
     """Get the authenticated user's username from Slack.
@@ -266,7 +336,6 @@ def _parse_config(yaml_config: Dict[str, Any]) -> Settings:
         reasoning = config.get("reasoning", None)
         max_output = config.get("max_output", None)
         temperature = config.get("temperature", None)
-        shell_tool_enabled = config.get("shell_tool_enabled", False)
 
         if not provider or not model:
             print(f"[ERROR] models.{capability} must have 'provider' and 'model'")
@@ -304,36 +373,100 @@ def _parse_config(yaml_config: Dict[str, Any]) -> Settings:
             reasoning=reasoning,
             max_output=max_output,
             temperature=temperature,
-            shell_tool_enabled=shell_tool_enabled,
         )
 
     # Integration configurations
-    integrations = yaml_config.get("integrations", {})
+    integrations_dict = yaml_config.get("integrations", {})
 
     # Slack integration
-    slack_config = integrations.get("slack", {})
-    slack_user_token = get_value(slack_config, "user_token", "")
-    if not slack_user_token:
-        print(f"[ERROR] 'integrations.slack.user_token' is required in {YADA_CONFIG_FILE}")
+    slack_dict = integrations_dict.get("slack", {})
+    slack_enabled = get_bool(slack_dict, "enabled", True)
+    slack_user_token = get_value(slack_dict, "user_token", "")
+    if slack_enabled and not slack_user_token:
+        print(f"[ERROR] 'integrations.slack.user_token' is required when Slack is enabled")
         sys.exit(1)
 
-    slack_username = get_value(slack_config, "username", "")
-    if not slack_username:
+    slack_username = get_value(slack_dict, "username", "")
+    if slack_enabled and not slack_username:
         slack_username = _get_slack_username(slack_user_token)
-    slack_use_deep_links = get_bool(slack_config, "use_deep_links", False)
+    slack_use_deep_links = get_bool(slack_dict, "use_deep_links", False)
+
+    slack_config = SlackConfig(
+        enabled=slack_enabled,
+        user_token=slack_user_token,
+        username=slack_username,
+        use_deep_links=slack_use_deep_links,
+    )
 
     # GitHub integration
-    github_config = integrations.get("github", {})
-    github_token = get_value(github_config, "token", "")
-    github_repo = get_value(github_config, "repo", "") or _detect_github_repo()
-    github_username = get_value(github_config, "username", "")
+    github_dict = integrations_dict.get("github", {})
+    github_enabled = get_bool(github_dict, "enabled", True)
+    github_token = get_value(github_dict, "token", "")
+    github_repo = get_value(github_dict, "repo", "") or _detect_github_repo()
+    github_username = get_value(github_dict, "username", "")
+
+    github_config = GitHubConfig(
+        enabled=github_enabled,
+        token=github_token,
+        repo=github_repo,
+        username=github_username,
+    )
 
     # JIRA integration
-    jira_config = integrations.get("jira", {})
-    jira_server = get_value(jira_config, "server", "")
-    jira_email = get_value(jira_config, "email", "")
-    jira_api_token = get_value(jira_config, "api_token", "")
-    jira_project = get_value(jira_config, "project", "")
+    jira_dict = integrations_dict.get("jira", {})
+    jira_enabled = get_bool(jira_dict, "enabled", True)
+    jira_server = get_value(jira_dict, "server", "")
+    jira_email = get_value(jira_dict, "email", "")
+    jira_api_token = get_value(jira_dict, "api_token", "")
+    jira_project = get_value(jira_dict, "project", "")
+
+    jira_config = JiraConfig(
+        enabled=jira_enabled,
+        server=jira_server,
+        email=jira_email,
+        api_token=jira_api_token,
+        project=jira_project,
+    )
+
+    # Filesystem integration
+    filesystem_dict = integrations_dict.get("filesystem", {})
+    filesystem_enabled = get_bool(filesystem_dict, "enabled", True)
+    filesystem_max_read_mb = get_int(filesystem_dict, "max_read_mb", 10)
+    filesystem_max_write_mb = get_int(filesystem_dict, "max_write_mb", 50)
+
+    filesystem_config = FilesystemConfig(
+        enabled=filesystem_enabled,
+        max_read_mb=filesystem_max_read_mb,
+        max_write_mb=filesystem_max_write_mb,
+    )
+
+    # Search integration
+    search_dict = integrations_dict.get("search", {})
+    search_enabled = get_bool(search_dict, "enabled", True)
+
+    search_config = SearchConfig(enabled=search_enabled)
+
+    # Shell integration
+    shell_dict = integrations_dict.get("shell", {})
+    shell_enabled = get_bool(shell_dict, "enabled", True)
+    shell_working_dir = get_value(shell_dict, "working_dir", ".")
+    shell_deny_patterns = shell_dict.get("deny_patterns", [])
+
+    shell_config = ShellConfig(
+        enabled=shell_enabled,
+        working_dir=shell_working_dir,
+        deny_patterns=shell_deny_patterns,
+    )
+
+    # Build integrations config
+    integrations = IntegrationsConfig(
+        slack=slack_config,
+        github=github_config,
+        jira=jira_config,
+        filesystem=filesystem_config,
+        search=search_config,
+        shell=shell_config,
+    )
 
     # Application settings
     app = yaml_config.get("app", {})
@@ -346,12 +479,6 @@ def _parse_config(yaml_config: Dict[str, Any]) -> Settings:
     if theme_mode not in ("dark", "light"):
         theme_mode = "dark"
 
-    # Shell configuration
-    shell = yaml_config.get("shell", {})
-    shell_enabled = get_bool(shell, "enabled", True)
-    shell_working_dir = get_value(shell, "working_dir", ".")
-    shell_deny_patterns = shell.get("deny_patterns", [])
-
     # Codegen configuration
     codegen = yaml_config.get("codegen", {})
     codegen_mode = get_value(codegen, "mode", "operational-only")
@@ -361,11 +488,6 @@ def _parse_config(yaml_config: Dict[str, Any]) -> Settings:
         print(f"[ERROR] Invalid codegen.mode '{codegen_mode}'. Must be: operational-only or disabled")
         sys.exit(1)
 
-    # Filesystem configuration
-    filesystem = yaml_config.get("filesystem", {})
-    filesystem_max_read_mb = get_int(filesystem, "max_read_mb", 10)
-    filesystem_max_write_mb = get_int(filesystem, "max_write_mb", 50)
-
     # Paths
     paths = yaml_config.get("paths", {})
     trace_file = str(YADA_DIR / paths.get("traces_log", "traces.log"))
@@ -373,19 +495,8 @@ def _parse_config(yaml_config: Dict[str, Any]) -> Settings:
     metrics_db_path = str(YADA_DIR / paths.get("metrics_db", "metrics.db"))
 
     return Settings(
-        # Slack
-        slack_user_token=slack_user_token,
-        slack_username=slack_username,
-        slack_use_deep_links=slack_use_deep_links,
-        # GitHub
-        github_token=github_token,
-        github_repo=github_repo,
-        github_username=github_username,
-        # JIRA
-        jira_server=jira_server,
-        jira_email=jira_email,
-        jira_api_token=jira_api_token,
-        jira_project=jira_project,
+        # Integrations
+        integrations=integrations,
         # Application settings
         log_level=log_level,
         cache_ttl=cache_ttl,
@@ -394,14 +505,8 @@ def _parse_config(yaml_config: Dict[str, Any]) -> Settings:
         theme_mode=theme_mode,
         trace_file=trace_file,
         metrics_db_path=metrics_db_path,
-        # Filesystem
         filesystem_workspace=filesystem_workspace,
-        filesystem_max_read_mb=filesystem_max_read_mb,
-        filesystem_max_write_mb=filesystem_max_write_mb,
-        # Shell/Codegen
-        shell_enabled=shell_enabled,
-        shell_working_dir=shell_working_dir,
-        shell_deny_patterns=shell_deny_patterns,
+        # Codegen
         codegen_mode=codegen_mode,
         codegen_allowed_paths=codegen_allowed_paths,
         # Models
