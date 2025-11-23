@@ -58,10 +58,10 @@ def _load_yaml_config() -> Dict[str, Any]:
     ensure_yada_dir()
 
     if not YADA_CONFIG_FILE.exists():
-        print(f"[ERROR] Configuration file not found: {YADA_CONFIG_FILE}")
-        print(f"\nPlease create a config.yaml file with your API keys and settings.")
-        print(f"You can use config.yaml.template as a reference.")
-        print(f"\nTo use a different location, run: ./yada.sh --config /path/to/config.yaml")
+        logger.error("Configuration file not found: %s", YADA_CONFIG_FILE)
+        logger.error("Please create a config.yaml file with your API keys and settings.")
+        logger.error("You can use config.yaml.template as a reference.")
+        logger.error("To use a different location, run: ./yada.sh --config /path/to/config.yaml")
         sys.exit(1)
 
     try:
@@ -69,18 +69,18 @@ def _load_yaml_config() -> Dict[str, Any]:
             config = yaml.safe_load(f)
 
         if config is None:
-            print(f"[ERROR] Configuration file is empty: {YADA_CONFIG_FILE}")
-            print(f"Please add your API keys and settings to {YADA_CONFIG_FILE}")
+            logger.error("Configuration file is empty: %s", YADA_CONFIG_FILE)
+            logger.error("Please add your API keys and settings to %s", YADA_CONFIG_FILE)
             sys.exit(1)
 
         return config
     except yaml.YAMLError as e:
-        print(f"[ERROR] Failed to parse YAML configuration: {YADA_CONFIG_FILE}")
-        print(f"YAML Error: {e}")
+        logger.error("Failed to parse YAML configuration: %s", YADA_CONFIG_FILE)
+        logger.error("YAML Error: %s", e)
         sys.exit(1)
     except Exception as e:
-        print(f"[ERROR] Failed to read configuration file: {YADA_CONFIG_FILE}")
-        print(f"Error: {e}")
+        logger.error("Failed to read configuration file: %s", YADA_CONFIG_FILE)
+        logger.error("Error: %s", e)
         sys.exit(1)
 
 
@@ -316,18 +316,18 @@ def _parse_config(yaml_config: Dict[str, Any]) -> Settings:
     # Parse model configurations
     models_config = yaml_config.get("models", {})
     if not models_config:
-        print(f"[ERROR] 'models' section is required in config.yaml")
+        logger.error("'models' section is required in config.yaml")
         sys.exit(1)
 
     if "chat" not in models_config:
-        print(f"[ERROR] 'models.chat' is required - this is the main agent model")
+        logger.error("'models.chat' is required - this is the main agent model")
         sys.exit(1)
 
     # Build ModelConfig objects for each capability
     model_configs = {}
     for capability, config in models_config.items():
         if not isinstance(config, dict):
-            print(f"[ERROR] models.{capability} must be a dictionary with provider and model")
+            logger.error("models.%s must be a dictionary with provider and model", capability)
             sys.exit(1)
 
         provider = config.get("provider")
@@ -338,7 +338,7 @@ def _parse_config(yaml_config: Dict[str, Any]) -> Settings:
         temperature = config.get("temperature", None)
 
         if not provider or not model:
-            print(f"[ERROR] models.{capability} must have 'provider' and 'model'")
+            logger.error("models.%s must have 'provider' and 'model'", capability)
             sys.exit(1)
 
         # Get API key: priority order:
@@ -349,20 +349,20 @@ def _parse_config(yaml_config: Dict[str, Any]) -> Settings:
 
         if not api_key:
             if not key_name:
-                print(f"[ERROR] models.{capability} must have 'key_name' field")
-                print(f"       Provider: {provider}")
-                print(f"       Please add 'key_name' to specify which environment variable contains the API key")
-                print(f"       Example: key_name: OPENAI_API_KEY")
+                logger.error("models.%s must have 'key_name' field", capability)
+                logger.error("Provider: %s", provider)
+                logger.error("Please add 'key_name' to specify which environment variable contains the API key")
+                logger.error("Example: key_name: OPENAI_API_KEY")
                 sys.exit(1)
 
             # Read API key from environment using the specified key_name
             api_key = os.getenv(key_name, "")
 
         if not api_key:
-            print(f"[ERROR] No API key found for models.{capability}")
-            print(f"       Provider: {provider}")
-            print(f"       Environment variable '{key_name}' is not set")
-            print(f"       Please add {key_name}=your-key-here to your .env file")
+            logger.error("No API key found for models.%s", capability)
+            logger.error("Provider: %s", provider)
+            logger.error("Environment variable '%s' is not set", key_name)
+            logger.error("Please add %s=your-key-here to your .env file", key_name)
             sys.exit(1)
 
         model_configs[capability] = ModelConfig(
@@ -381,9 +381,10 @@ def _parse_config(yaml_config: Dict[str, Any]) -> Settings:
     # Slack integration
     slack_dict = integrations_dict.get("slack", {})
     slack_enabled = get_bool(slack_dict, "enabled", True)
-    slack_user_token = get_value(slack_dict, "user_token", "")
+    slack_user_token = get_value(slack_dict, "user_token", "") or os.getenv("SLACK_USER_TOKEN", "")
     if slack_enabled and not slack_user_token:
-        print(f"[ERROR] 'integrations.slack.user_token' is required when Slack is enabled")
+        logger.error("Slack is enabled but no user token provided.")
+        logger.error("Set integrations.slack.user_token or SLACK_USER_TOKEN in your environment.")
         sys.exit(1)
 
     slack_username = get_value(slack_dict, "username", "")
@@ -401,9 +402,9 @@ def _parse_config(yaml_config: Dict[str, Any]) -> Settings:
     # GitHub integration
     github_dict = integrations_dict.get("github", {})
     github_enabled = get_bool(github_dict, "enabled", True)
-    github_token = get_value(github_dict, "token", "")
-    github_repo = get_value(github_dict, "repo", "") or _detect_github_repo()
-    github_username = get_value(github_dict, "username", "")
+    github_token = get_value(github_dict, "token", "") or os.getenv("GITHUB_TOKEN", "")
+    github_repo = get_value(github_dict, "repo", "") or os.getenv("GITHUB_REPO", "") or _detect_github_repo()
+    github_username = get_value(github_dict, "username", "") or os.getenv("GITHUB_USERNAME", "")
 
     github_config = GitHubConfig(
         enabled=github_enabled,
@@ -415,10 +416,10 @@ def _parse_config(yaml_config: Dict[str, Any]) -> Settings:
     # JIRA integration
     jira_dict = integrations_dict.get("jira", {})
     jira_enabled = get_bool(jira_dict, "enabled", True)
-    jira_server = get_value(jira_dict, "server", "")
-    jira_email = get_value(jira_dict, "email", "")
-    jira_api_token = get_value(jira_dict, "api_token", "")
-    jira_project = get_value(jira_dict, "project", "")
+    jira_server = get_value(jira_dict, "server", "") or os.getenv("JIRA_SERVER", "")
+    jira_email = get_value(jira_dict, "email", "") or os.getenv("JIRA_EMAIL", "")
+    jira_api_token = get_value(jira_dict, "api_token", "") or os.getenv("JIRA_API_TOKEN", "")
+    jira_project = get_value(jira_dict, "project", "") or os.getenv("JIRA_PROJECT", "")
 
     jira_config = JiraConfig(
         enabled=jira_enabled,
@@ -485,7 +486,7 @@ def _parse_config(yaml_config: Dict[str, Any]) -> Settings:
     codegen_allowed_paths = codegen.get("allowed_paths", [])
 
     if codegen_mode not in ("operational-only", "disabled"):
-        print(f"[ERROR] Invalid codegen.mode '{codegen_mode}'. Must be: operational-only or disabled")
+        logger.error("Invalid codegen.mode '%s'. Must be: operational-only or disabled", codegen_mode)
         sys.exit(1)
 
     # Paths
