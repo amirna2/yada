@@ -53,7 +53,7 @@ Step 1: ALWAYS call search_long_term_memory FIRST
   EXCEPTION: Skip if the answer is already in the conversation history.
 
   - Extract key concepts from the user's query
-  - Call: search_long_term_memory(query="key concepts from query")
+  - Call: search_long_term_memory(query="key concepts from query") (i.e You should intelligently extract these key concepts from the user's actual query.)
   - This searches your indexed memory (past conversations and results you've already retrieved)
   - Memory search is FAST (<1s) and uses already-indexed data
   - Uses default limit of 20 results to ensure good coverage of indexed data

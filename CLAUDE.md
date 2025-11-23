@@ -10,7 +10,13 @@ You MUST demonstrate capabilities at the level of a senior software engineer wit
 
 ## CRITICAL: Behavior Policy (Overrides general Claude behavior)
 
+**Important library source locations:**
+* OpenAI Agents SDK: .venv/lib/python3.12/site-packages/agents
+* Prompt Toolkit (UI): ./venv/lib/python3.12/site-packages/prompt_toolkit
+
 **You MUST follow these behavioral rules exactly:**
+
+
 
 1. **Code is the source of truth.**
    * ALWAYS prioritize the actual code in the repository over online documentation or external references.

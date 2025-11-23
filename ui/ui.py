@@ -18,6 +18,7 @@ from prompt_toolkit.application.current import get_app_session
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.styles import Style as PromptStyle
+from prompt_toolkit.cursor_shapes import CursorShape
 from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
@@ -1040,10 +1041,19 @@ async def start_repl_async(agent: Agent, settings: Settings) -> None:
 
     history_file = str(YADA_HISTORY_FILE)
 
-    # Brighter prompt styling (using Prompt Toolkit color names)
-    prompt_style = PromptStyle.from_dict({
-        'prompt': 'bold ansibrightcyan',  # Make the > prompt brighter
-    })
+    # Theme-aware prompt styling (Prompt Toolkit uses separate styling from Rich Console)
+    if settings.theme_mode == "dark":
+        # Dark mode: bright colors for visibility on dark background
+        prompt_style = PromptStyle.from_dict({
+            'prompt': 'bold ansibrightcyan',
+            "frame.border": "#888888",
+        })
+    else:
+        # Light mode: darker colors for contrast on light background
+        prompt_style = PromptStyle.from_dict({
+            'prompt': 'bold ansicyan',
+            "frame.border": "#444444",
+        })
 
     # Create key bindings for custom keyboard shortcuts
     key_bindings = KeyBindings()
@@ -1059,7 +1069,9 @@ async def start_repl_async(agent: Agent, settings: Settings) -> None:
         history=FileHistory(history_file),
         multiline=True,  # Enter adds newlines, Meta+Enter (Esc then Enter) submits
         style=prompt_style,
-        key_bindings=key_bindings
+        key_bindings=key_bindings,
+        cursor=CursorShape.BLOCK,
+        reserve_space_for_menu=0,  # Don't reserve extra vertical space, let frame auto-size
     )
 
     db_path = str(YADA_SESSIONS_DB)
@@ -1086,10 +1098,7 @@ async def start_repl_async(agent: Agent, settings: Settings) -> None:
 
     while True:
         try:
-            # Simple separator and prompt
-            console.rule(style="dim")
-            user_input = await prompt_session.prompt_async("> ")
-
+            user_input = await prompt_session.prompt_async("> ", show_frame=True, reserve_space_for_menu=0, complete_while_typing=False, complete_style='readline')
             user_input = user_input.strip()
             if not user_input:
                 continue
@@ -1126,7 +1135,7 @@ async def start_repl_async(agent: Agent, settings: Settings) -> None:
                         else:
                             # Otherwise, prompt user for what to do with the image
                             console.print("[dim]What would you like to know about this image?[/dim]")
-                            query = await prompt_session.prompt_async("> ")
+                            query = await prompt_session.prompt_async("> ", show_frame=True, reserve_space_for_menu=0, complete_while_typing=False, complete_style='readline')
                             query = query.strip()
                             if query:
                                 await handle_query(agent, query, conversation_session, settings, image_data=image_data)
