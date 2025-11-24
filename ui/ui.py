@@ -32,6 +32,7 @@ from utils.config import Settings, YADA_HISTORY_FILE, YADA_SESSIONS_DB, YADA_SES
 from utils.metrics_storage import MetricsStorage
 from utils.performance import QueryMetrics
 from utils.query_summarizer import summarize_query
+from utils.session_usage import SessionUsageTracker
 
 # Dark theme (for dark terminals/backgrounds)
 dark_theme = Theme({
@@ -83,11 +84,14 @@ light_theme = Theme({
 console = None
 
 # Known REPL commands (for distinguishing from file paths)
-KNOWN_COMMANDS = {"/help", "/exit", "/quit", "/clear", "/model", "/stats"}
+KNOWN_COMMANDS = {"/help", "/exit", "/quit", "/clear", "/model", "/stats", "/usage"}
 
 # Current model for the session (will be initialized in start_repl)
 # Stores the LitellmModel instance (not just the model name string)
 current_model = None
+
+# Session usage tracker (will be initialized in start_repl)
+session_usage_tracker = None
 
 # Supported image file extensions
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tiff", ".tif"}
@@ -349,6 +353,7 @@ def print_help() -> None:
     console.print("  [cyan]/help[/cyan]          Show this help message")
     console.print("  [cyan]/exit[/cyan]          Exit YADA (or press Ctrl+D)")
     console.print("  [cyan]/clear[/cyan]         Clear the screen")
+    console.print("  [cyan]/usage[/cyan]         Show session token usage statistics")
     console.print("  [cyan]/stats[/cyan]              Show performance metrics summary")
     console.print("  [cyan]/stats slow[/cyan]         Show slowest queries")
     console.print("  [cyan]/stats tools[/cyan]        Show tool performance stats")
@@ -735,6 +740,22 @@ async def handle_query(
         if hasattr(result, 'context_wrapper') and hasattr(result.context_wrapper, 'usage'):
             usage = result.context_wrapper.usage
 
+            # Calculate total cached tokens across all requests
+            cached_tokens = 0
+            if usage.request_usage_entries:
+                for entry in usage.request_usage_entries:
+                    if hasattr(entry.input_tokens_details, 'cached_tokens') and entry.input_tokens_details.cached_tokens:
+                        cached_tokens += entry.input_tokens_details.cached_tokens
+
+            # Update session usage tracker
+            if session_usage_tracker:
+                session_usage_tracker.add_usage(
+                    input_tokens=usage.input_tokens,
+                    output_tokens=usage.output_tokens,
+                    requests=usage.requests,
+                    cached_tokens=cached_tokens
+                )
+
             # Basic stats on same line as timing
             usage_info = f" | Tokens: {usage.input_tokens:,} in / {usage.output_tokens:,} out / {usage.total_tokens:,} total"
 
@@ -1019,6 +1040,24 @@ def handle_command(command: str, settings: Settings = None, memory: VectorMemory
 
         except Exception as e:
             console.print(f"[error]Failed to load metrics:[/error] {e}\n")
+    elif cmd == "/usage":
+        # Display session token usage
+        if session_usage_tracker:
+            stats = session_usage_tracker.get_stats()
+            console.print("[bold cyan]📊 Session Token Usage[/bold cyan]\n")
+            console.print(f"[bold]Model:[/bold] {stats['model']}")
+            console.print(f"[bold]Queries:[/bold] {stats['queries']}")
+            console.print(f"[bold]Requests:[/bold] {stats['requests']}\n")
+            console.print("[bold]Tokens:[/bold]")
+            console.print(f"  Input (total):     {stats['input_tokens']:>10,}")
+            if stats['cached_tokens'] > 0:
+                console.print(f"    Cached:          {stats['cached_tokens']:>10,} [dim]({stats['cache_hit_rate']:.1f}% cache hit)[/dim]")
+                console.print(f"    Non-cached:      {stats['non_cached_input_tokens']:>10,}")
+            console.print(f"  Output:            {stats['output_tokens']:>10,}")
+            console.print(f"  [bold]Total:[/bold]            {stats['total_tokens']:>10,}")
+            console.print()
+        else:
+            console.print("[yellow]Session usage tracking not initialized.[/yellow]\n")
     else:
         console.print(f"[yellow]Unknown command: {cmd}[/yellow]")
         console.print("Type [bold]/help[/bold] for available commands.\n")
@@ -1034,10 +1073,14 @@ async def start_repl_async(agent: Agent, settings: Settings) -> None:
         settings: Application settings
     """
     # Initialize console with appropriate theme
-    global console, current_model
+    global console, current_model, session_usage_tracker
     console = get_console(settings.theme_mode)
 
     current_model = settings.model_configs.get("chat")
+
+    # Initialize session usage tracker
+    model_name = current_model.model if current_model else "unknown"
+    session_usage_tracker = SessionUsageTracker(model_name=model_name)
 
     history_file = str(YADA_HISTORY_FILE)
 

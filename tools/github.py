@@ -86,19 +86,21 @@ def github_search_issues_impl(
             truncated = total_count > limit
 
             results = []
-            for issue in issues[:limit]:  # Limit to 20 results
-                results.append({
-                    "number": issue.number,
-                    "title": issue.title,
-                    "state": issue.state,
-                    "is_pull_request": issue.pull_request is not None,
-                    "author": issue.user.login if issue.user else "unknown",
-                    "labels": [label.name for label in issue.labels],
-                    "created_at": issue.created_at.isoformat(),
-                    "updated_at": issue.updated_at.isoformat(),
-                    "html_url": issue.html_url,
-                    "comments_count": issue.comments,
-                })
+            # Only attempt to fetch results if there are any (avoids PyGithub slice bug)
+            if total_count > 0:
+                for issue in issues[:limit]:  # Limit to 20 results
+                    results.append({
+                        "number": issue.number,
+                        "title": issue.title,
+                        "state": issue.state,
+                        "is_pull_request": issue.pull_request is not None,
+                        "author": issue.user.login if issue.user else "unknown",
+                        "labels": [label.name for label in issue.labels],
+                        "created_at": issue.created_at.isoformat(),
+                        "updated_at": issue.updated_at.isoformat(),
+                        "html_url": issue.html_url,
+                        "comments_count": issue.comments,
+                    })
 
             duration_ms = timer.elapsed_ms()
             logger.debug(f"GitHub search: {len(results)} results in {duration_ms}ms")
@@ -182,7 +184,7 @@ def github_get_pr_impl(number: int) -> str:
         # Get reviewers (requested reviewers)
         review_requests = pr.get_review_requests()
         requested_reviewers = []
-        if review_requests and len(review_requests) > 0:
+        if review_requests and len(review_requests) > 0 and review_requests[0]:
             requested_reviewers = [user.login for user in review_requests[0]]
 
         # Get review comments
@@ -291,12 +293,14 @@ def github_search_code_impl(query: str, path: Optional[str] = None) -> str:
             truncated = total_count > limit
 
             results = []
-            for code in code_results[:limit]:  # Limit to 15 results
-                results.append({
-                    "file_path": code.path,
-                    "html_url": code.html_url,
-                    "repository": code.repository.full_name,
-                })
+            # Only attempt to fetch results if there are any (avoids PyGithub slice bug)
+            if total_count > 0:
+                for code in code_results[:limit]:  # Limit to 15 results
+                    results.append({
+                        "file_path": code.path,
+                        "html_url": code.html_url,
+                        "repository": code.repository.full_name,
+                    })
 
             duration_ms = timer.elapsed_ms()
             logger.debug(f"GitHub code search: {len(results)} results in {duration_ms}ms")
@@ -380,15 +384,20 @@ def github_list_commits_impl(since_days: int = 7, author: Optional[str] = None) 
             commits = repo.get_commits(since=since)
 
         results = []
-        for commit in commits[:30]:  # Limit to 30 commits
-            results.append({
-                "sha": commit.sha[:8],  # Short SHA
-                "message": commit.commit.message.split('\n')[0],  # First line only
-                "author": commit.commit.author.name if commit.commit.author else "unknown",
-                "author_login": commit.author.login if commit.author else None,
-                "date": commit.commit.author.date.isoformat() if commit.commit.author else None,
-                "html_url": commit.html_url,
-            })
+        try:
+            # Use try-except to handle potential PyGithub slice issues
+            for commit in commits[:30]:  # Limit to 30 commits
+                results.append({
+                    "sha": commit.sha[:8],  # Short SHA
+                    "message": commit.commit.message.split('\n')[0],  # First line only
+                    "author": commit.commit.author.name if commit.commit.author else "unknown",
+                    "author_login": commit.author.login if commit.author else None,
+                    "date": commit.commit.author.date.isoformat() if commit.commit.author else None,
+                    "html_url": commit.html_url,
+                })
+        except IndexError:
+            # Handle empty results gracefully
+            logger.debug("No commits found or slice operation failed")
 
         return json.dumps({
             "type": "github_commits_result",
@@ -448,42 +457,112 @@ def github_get_user_activity_impl(username: str, since_days: int = 7) -> str:
     try:
         since = datetime.now() - timedelta(days=since_days)
 
-        # PRs created by user
-        prs_created_query = f"repo:{GITHUB_REPO} author:{username} is:pr created:>={since.date().isoformat()}"
-        prs_created = gh.search_issues(prs_created_query)
-
         prs_created_list = []
-        for pr in prs_created[:10]:
-            prs_created_list.append({
-                "number": pr.number,
-                "title": pr.title,
-                "state": pr.state,
-                "created_at": pr.created_at.isoformat(),
-                "html_url": pr.html_url,
-            })
+        prs_created_count = 0
 
-        # Issues created or commented on
-        issues_query = f"repo:{GITHUB_REPO} involves:{username} is:issue created:>={since.date().isoformat()}"
-        issues = gh.search_issues(issues_query)
+        # PRs created by user
+        try:
+            prs_created_query = f"repo:{GITHUB_REPO} author:{username} is:pr created:>={since.date().isoformat()}"
+            logger.debug(f"Searching PRs with query: {prs_created_query}")
+            prs_created = gh.search_issues(prs_created_query)
+            logger.debug(f"Search returned type: {type(prs_created)}")
+
+            try:
+                prs_created_count = prs_created.totalCount
+                logger.debug(f"Found {prs_created_count} PRs")
+            except Exception as count_error:
+                logger.error(f"Error getting totalCount: {count_error}")
+                logger.debug(traceback.format_exc())
+                prs_created_count = 0
+
+            # Only attempt to fetch results if there are any
+            prs_list = []
+            if prs_created_count > 0:
+                try:
+                    # Convert to list to avoid pagination issues
+                    prs_list = list(prs_created[:10])
+                    logger.debug(f"Successfully retrieved {len(prs_list)} PR items")
+                except Exception as slice_error:
+                    logger.error(f"Error slicing/converting results: {slice_error}")
+                    logger.debug(traceback.format_exc())
+                    prs_list = []
+            else:
+                logger.debug("Skipping PR fetch - totalCount is 0")
+
+            for idx, pr in enumerate(prs_list):
+                try:
+                    logger.debug(f"Processing PR {idx}...")
+                    prs_created_list.append({
+                        "number": pr.number,
+                        "title": pr.title,
+                        "state": pr.state,
+                        "created_at": pr.created_at.isoformat(),
+                        "html_url": pr.html_url,
+                    })
+                except Exception as item_error:
+                    logger.error(f"Error processing PR item {idx}: {item_error}")
+                    logger.debug(traceback.format_exc())
+        except Exception as e:
+            logger.error(f"Error fetching PRs for user {username}: {e}")
+            logger.debug(traceback.format_exc())
 
         issues_list = []
-        for issue in issues[:10]:
-            issues_list.append({
-                "number": issue.number,
-                "title": issue.title,
-                "state": issue.state,
-                "created_at": issue.created_at.isoformat(),
-                "html_url": issue.html_url,
-            })
+        issues_count = 0
+
+        # Issues created or commented on
+        try:
+            issues_query = f"repo:{GITHUB_REPO} involves:{username} is:issue created:>={since.date().isoformat()}"
+            logger.debug(f"Searching issues with query: {issues_query}")
+            issues = gh.search_issues(issues_query)
+            logger.debug(f"Search returned type: {type(issues)}")
+
+            try:
+                issues_count = issues.totalCount
+                logger.debug(f"Found {issues_count} issues")
+            except Exception as count_error:
+                logger.error(f"Error getting totalCount: {count_error}")
+                logger.debug(traceback.format_exc())
+                issues_count = 0
+
+            # Only attempt to fetch results if there are any
+            issues_list_items = []
+            if issues_count > 0:
+                try:
+                    # Convert to list to avoid pagination issues
+                    issues_list_items = list(issues[:10])
+                    logger.debug(f"Successfully retrieved {len(issues_list_items)} issue items")
+                except Exception as slice_error:
+                    logger.error(f"Error slicing/converting results: {slice_error}")
+                    logger.debug(traceback.format_exc())
+                    issues_list_items = []
+            else:
+                logger.debug("Skipping issues fetch - totalCount is 0")
+
+            for idx, issue in enumerate(issues_list_items):
+                try:
+                    logger.debug(f"Processing issue {idx}...")
+                    issues_list.append({
+                        "number": issue.number,
+                        "title": issue.title,
+                        "state": issue.state,
+                        "created_at": issue.created_at.isoformat(),
+                        "html_url": issue.html_url,
+                    })
+                except Exception as item_error:
+                    logger.error(f"Error processing issue item {idx}: {item_error}")
+                    logger.debug(traceback.format_exc())
+        except Exception as e:
+            logger.error(f"Error fetching issues for user {username}: {e}")
+            logger.debug(traceback.format_exc())
 
         result = {
             "type": "github_user_activity",
             "username": username,
             "since_days": since_days,
             "prs_created": prs_created_list,
-            "prs_created_count": prs_created.totalCount,
+            "prs_created_count": prs_created_count,
             "issues_involved": issues_list,
-            "issues_involved_count": issues.totalCount,
+            "issues_involved_count": issues_count,
         }
 
         return json.dumps(result)
