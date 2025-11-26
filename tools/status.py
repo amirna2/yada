@@ -53,6 +53,9 @@ TOOL_STATUS_MESSAGES: Dict[str, str] = {
     # Search tools
     "code_search": "🔍 Searching code...",
     "file_find": "🔎 Finding files...",
+
+    # Git tools
+    "code_lineage": "📜 Retrieving code lineage...",
 }
 
 
@@ -127,6 +130,9 @@ def get_tools_by_category() -> Dict[str, list[str]]:
         "Search": [
             "code_search",
             "file_find",
+        ],
+        "Git": [
+            "code_lineage",
         ],
     }
     return categories

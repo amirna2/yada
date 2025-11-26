@@ -48,6 +48,7 @@ from tools.search import (
     file_find,
 )
 from tools.shell import bash_execute
+from tools.git import code_lineage
 from utils.config import Settings, YADA_WORKSPACE
 from utils.promptkit import load_prompt_modules
 
@@ -197,6 +198,7 @@ def create_yada_agent(settings: Settings) -> Agent:
     # Shell integration
     if integrations.shell.enabled:
         tools.append(bash_execute)
+        tools.append(code_lineage)
         prompt_modules.append("integrations/bash.txt")
         logger.info("Shell tools enabled")
 
