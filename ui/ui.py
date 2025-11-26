@@ -19,6 +19,7 @@ from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.styles import Style as PromptStyle
 from prompt_toolkit.cursor_shapes import CursorShape
+from prompt_toolkit.shortcuts import CompleteStyle
 from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
@@ -1141,7 +1142,7 @@ async def start_repl_async(agent: Agent, settings: Settings) -> None:
 
     while True:
         try:
-            user_input = await prompt_session.prompt_async("> ", show_frame=True, reserve_space_for_menu=0, complete_while_typing=False, complete_style='readline')
+            user_input = await prompt_session.prompt_async("> ", show_frame=True, complete_style=CompleteStyle.READLINE_LIKE)
             user_input = user_input.strip()
             if not user_input:
                 continue
@@ -1178,7 +1179,7 @@ async def start_repl_async(agent: Agent, settings: Settings) -> None:
                         else:
                             # Otherwise, prompt user for what to do with the image
                             console.print("[dim]What would you like to know about this image?[/dim]")
-                            query = await prompt_session.prompt_async("> ", show_frame=True, reserve_space_for_menu=0, complete_while_typing=False, complete_style='readline')
+                            query = await prompt_session.prompt_async("> ", show_frame=True, complete_style=CompleteStyle.READLINE_LIKE)
                             query = query.strip()
                             if query:
                                 await handle_query(agent, query, conversation_session, settings, image_data=image_data)
