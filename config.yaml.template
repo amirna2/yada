@@ -39,13 +39,13 @@ version: 3
 models:
   # Main chat agent (REQUIRED)
   chat:
-    provider: gemini                       # or openai, anthropic, huggingface, etc.
-    model: gemini-2.5-pro
-    key_name: GEMINI_API_KEY
-    reasoning: high
+    provider: [llm_provider]                       #  e.g. gemini, openai, anthropic, huggingface, etc.
+    model: [model_name]                            #  e.g. gemini-2.5-flash, gpt-5.1, etc.
+    key_name: [API_KEY_ENV_VAR]                    #  e.g. GEMINI_API_KEY, OPENAI_API_KEY, etc.
+    reasoning: high                                #  high | medium | low (when supported)
     max_output: 4096
-    temperature: 0.2
-    # base_url: "https://router.huggingface.co/v1"
+    temperature: 0.2                               #  sampling temperature (when supported)
+    # base_url: "https://router.huggingface.co/v1" #  optional custom base URL (e.g., for local gateways)
 
   # Embeddings for vector memory (OPTIONAL - disables memory if not configured)
   embeddings:
@@ -160,3 +160,7 @@ paths:
   # Agent output directory - where YADA saves generated files
   # YADA reads your codebase but writes outputs here (not to your source)
   filesystem_workspace: workspace
+
+  # Advanced overrides (optional)
+  # trace_file: /custom/path/to/traces.log
+  # metrics_db_path: /custom/path/to/metrics.db

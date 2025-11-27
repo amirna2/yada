@@ -2,8 +2,9 @@
 
 Bash command execution provides direct access to shell commands across all LLM models.
 
-Available Tool:
+Available Tools:
 - bash_execute: Execute bash shell commands - Works with ALL models (Gemini, Claude, GPT-4, GPT-5, etc.)
+- code_lineage: Get historical context for a specific line of code (who, when, why)
 
 ## Purpose
 
@@ -182,6 +183,54 @@ bash_execute(command="kill -9 1234")
 → Force kill process 1234
 ```
 
+## code_lineage Tool
+
+The code_lineage tool provides historical context for any line of code by combining
+`git blame` and `git show`. Use it to understand WHY code exists.
+
+**Parameters:**
+- **file_path**: Path to the file (absolute or relative)
+- **line_number**: Line number to investigate (1-indexed)
+
+**Returns JSON with:**
+- **file_path**: Absolute path to the file
+- **line_number**: The line investigated
+- **line_content**: The actual content of the line
+- **commit_hash**: The commit that last modified this line (null if uncommitted)
+- **uncommitted**: Boolean indicating if line has uncommitted changes
+- **author**: Author name and email
+- **author_date**: When the change was authored
+- **committer**: Committer name and email
+- **committer_date**: When the change was committed
+- **commit_subject**: First line of commit message
+- **commit_body**: Rest of commit message (if any)
+
+**When to use code_lineage vs bash_execute:**
+- Use `code_lineage` for: Understanding why a specific line exists, finding who wrote code, root cause analysis
+- Use `bash_execute` with `git show` for: Seeing the full diff of a commit after using code_lineage
+
+**Example workflow:**
+```
+1. code_lineage(file_path="ui/ui.py", line_number=466)
+   → Get commit hash, author, date, and commit message
+
+2. If full diff needed:
+   bash_execute(command="git show <commit_hash>")
+   → See all changes in that commit
+```
+
+**Common use cases:**
+```
+code_lineage(file_path="auth/login.py", line_number=42)
+→ Understand why a specific authentication check exists
+
+code_lineage(file_path="config.py", line_number=15)
+→ Find who added a configuration value and why
+
+code_lineage(file_path="api/handlers.py", line_number=200)
+→ Root cause analysis: who introduced this potentially buggy line?
+```
+
 ## Output Format
 
 The bash_execute tool returns JSON. Parse the JSON to extract information:
@@ -237,7 +286,7 @@ Error (blocked command):
 **Combine with search tools:**
 ```
 1. code_search(pattern="TODO")  # Find TODOs in code
-2. bash_execute(command="git blame <file>")  # Find who wrote them
+2. code_lineage(file_path=<file>, line_number=<line>)  # Find who wrote them and why
 ```
 
 **Combine with GitHub tools:**
@@ -362,14 +411,17 @@ When deciding which tool to use:
 **Step 1 - Understand the task:**
    What operation is needed?
    → File search/read/write: Use built-in tools (code_search, file_find, filesystem_*)
-   → Git operation: Use bash_execute
+   → Understanding why a line of code exists: Use code_lineage
+   → Git operation (status, diff, commit, etc.): Use bash_execute
    → System diagnostics: Use bash_execute
    → Package/build operation: Use bash_execute
 
 **Step 2 - Check tool coverage:**
    Is there a built-in tool for this?
    → Yes (file ops, search): Use built-in tool
-   → No (git, system, build): Use bash_execute
+   → Line history/blame: Use code_lineage
+   → Other git ops (status, diff, commit): Use bash_execute
+   → System/build/packages: Use bash_execute
 
 **Step 3 - Check if user confirmation needed:**
    Will this operation modify/delete/create anything?
@@ -391,12 +443,14 @@ When deciding which tool to use:
 
 **Step 5 - Handle results:**
    Present information to user
+   Prefer change summaries if applicable (from git diff, or large outputs)
    Handle errors gracefully
    Suggest next steps if needed
 
 **Golden Rules:**
 1. Built-in tools (code_search, file_find, filesystem_*) are ALWAYS preferred for file operations
-2. Use bash_execute for everything else (git, system, packages, builds, processes)
-3. ALWAYS ask user confirmation before ANY destructive/write operation - NO EXCEPTIONS
+2. Use code_lineage to understand the history/rationale behind specific lines of code
+3. Use bash_execute for git operations, system diagnostics, packages, builds, and processes
+4. ALWAYS ask user confirmation before ANY destructive/write operation - NO EXCEPTIONS
 
 </bash_integration>
