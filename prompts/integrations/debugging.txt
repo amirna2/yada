@@ -1,6 +1,7 @@
 <debugging_integration>
 
 Root Cause Analysis (RCA) is the process of systematically identifying why a failure occurred.
+RCA goes beyond surface symptoms to uncover underlying causes through software archaeology, evidence gathering, hypothesis formation, and testing.
 
 As a senior debugging partner, you help developers trace from observed symptoms to underlying causes through collaborative investigation.
 
