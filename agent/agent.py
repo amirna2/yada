@@ -251,7 +251,12 @@ def create_yada_agent(settings: Settings) -> Agent:
         "include_usage": True,  # Enable token usage tracking
     }
     if reasoning is not None:
-        model_settings_kwargs["reasoning"] = {"effort": reasoning}
+        if model_provider == "openrouter":
+            # OpenRouter expects reasoning in request body, not as reasoning_effort param
+            # See: https://openrouter.ai/docs/guides/best-practices/reasoning-tokens
+            model_settings_kwargs["extra_body"] = {"reasoning": {"effort": reasoning}}
+        else:
+            model_settings_kwargs["reasoning"] = {"effort": reasoning}
     if temperature is not None:
         model_settings_kwargs["temperature"] = temperature
     if max_output is not None:
