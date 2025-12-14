@@ -254,7 +254,9 @@ def create_yada_agent(settings: Settings) -> Agent:
         if model_provider == "openrouter":
             # OpenRouter expects reasoning in request body, not as reasoning_effort param
             # See: https://openrouter.ai/docs/guides/best-practices/reasoning-tokens
-            model_settings_kwargs["extra_body"] = {"reasoning": {"effort": reasoning}}
+            #model_settings_kwargs["extra_body"] = {"reasoning": {"effort": reasoning}}
+            #model_settings_kwargs["extra_body"] = {"reasoning": True}
+            model_settings_kwargs["extra_body"] = {"provider": {"sort": "latency"}}
         else:
             model_settings_kwargs["reasoning"] = {"effort": reasoning}
     if temperature is not None:
