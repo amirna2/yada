@@ -112,7 +112,8 @@ class GitHubConfig:
     enabled: bool = True
     token: str = ""
     username: str = ""
-    repo: str = ""
+    repos: list[str] = field(default_factory=list)  # List of "owner/repo" strings
+    default_repo: str = ""  # Default repo when not specified in tool calls
 
 
 @dataclass
@@ -195,7 +196,7 @@ class Settings:
     @property
     def is_github_configured(self) -> bool:
         """Check if GitHub integration is configured."""
-        return bool(self.integrations.github.token and self.integrations.github.repo)
+        return bool(self.integrations.github.token and self.integrations.github.repos)
 
     @property
     def is_jira_configured(self) -> bool:
@@ -217,7 +218,16 @@ class Settings:
 
     @property
     def github_repo(self) -> str:
-        return self.integrations.github.repo
+        """Return default repo or first repo for backward compatibility."""
+        gh = self.integrations.github
+        if gh.default_repo:
+            return gh.default_repo
+        return gh.repos[0] if gh.repos else ""
+
+    @property
+    def github_repos(self) -> list[str]:
+        """Return list of configured GitHub repos."""
+        return self.integrations.github.repos
 
     @property
     def github_username(self) -> str:
@@ -403,14 +413,41 @@ def _parse_config(yaml_config: Dict[str, Any]) -> Settings:
     github_dict = integrations_dict.get("github", {})
     github_enabled = get_bool(github_dict, "enabled", True)
     github_token = get_value(github_dict, "token", "") or os.getenv("GITHUB_TOKEN", "")
-    github_repo = get_value(github_dict, "repo", "") or os.getenv("GITHUB_REPO", "") or _detect_github_repo()
     github_username = get_value(github_dict, "username", "") or os.getenv("GITHUB_USERNAME", "")
+
+    # Parse repos: support list in config, comma-separated env var, legacy single repo, or auto-detect
+    github_repos: list[str] = []
+    github_default_repo = get_value(github_dict, "default_repo", "")
+
+    # Priority 1: repos list from config
+    config_repos = github_dict.get("repos", [])
+    if config_repos and isinstance(config_repos, list):
+        github_repos = [r.strip() for r in config_repos if r and isinstance(r, str)]
+
+    # Priority 2: GITHUB_REPOS env var (comma-separated)
+    if not github_repos:
+        env_repos = os.getenv("GITHUB_REPOS", "")
+        if env_repos:
+            github_repos = [r.strip() for r in env_repos.split(",") if r.strip()]
+
+    # Priority 3: Legacy single repo from config
+    if not github_repos:
+        legacy_repo = get_value(github_dict, "repo", "")
+        if legacy_repo:
+            github_repos = [legacy_repo]
+
+    # Priority 4: Auto-detect from git remote
+    if not github_repos:
+        detected = _detect_github_repo()
+        if detected:
+            github_repos = [detected]
 
     github_config = GitHubConfig(
         enabled=github_enabled,
         token=github_token,
-        repo=github_repo,
         username=github_username,
+        repos=github_repos,
+        default_repo=github_default_repo,
     )
 
     # JIRA integration

@@ -11,8 +11,12 @@
 
 import logging
 
+import litellm
 from agents import Agent, ModelSettings
 from agents.extensions.models.litellm_model import LitellmModel
+
+# Drop unsupported params for providers like Ollama that don't support all OpenAI features
+litellm.drop_params = True
 
 from tools.slack import (
     slack_search,
@@ -223,10 +227,12 @@ def create_yada_agent(settings: Settings) -> Agent:
     integrations_text = ", ".join(enabled_integrations) if enabled_integrations else "memory"
 
     # Template variables
+    github_repos_str = ", ".join(settings.github_repos) if settings.github_repos else "not configured"
     template_vars = {
         "common_channels": ", ".join(COMMON_SLACK_CHANNELS) if integrations.slack.enabled else "",
         "slack_username": settings.slack_username,
-        "github_repo": settings.github_repo or "not configured",
+        "github_repo": settings.github_repo or "not configured",  # Default/first repo for backward compat
+        "github_repos": github_repos_str,  # All configured repos
         "jira_project": settings.jira_project or "not configured",
         "filesystem_workspace": str(settings.filesystem_workspace) if settings.filesystem_workspace else str(YADA_WORKSPACE),
         "enabled_integrations": integrations_text,
@@ -282,8 +288,12 @@ def create_yada_agent(settings: Settings) -> Agent:
         agent = _create_huggingface_agent(settings, instructions, tools)
         return agent
 
-    # other providers with litellm prefix for now
-    model_string = f"litellm/{model_provider}/{model_name}"
+    # Ollama requires ollama_chat prefix for chat completions API
+    if model_provider == "ollama":
+        model_string = f"litellm/ollama_chat/{model_name}"
+    else:
+        # other providers with litellm prefix
+        model_string = f"litellm/{model_provider}/{model_name}"
 
     agent = Agent(
         name="yada",

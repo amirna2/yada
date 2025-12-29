@@ -9,7 +9,15 @@ Available Tools:
 - github_list_commits: List recent commits
 - github_get_user_activity: Get a user's recent GitHub activity
 
-Repository: {github_repo}
+Configured Repositories: {github_repos}
+Default Repository: {github_repo}
+
+Multi-Repo Support:
+  - All search tools accept an optional `repo` parameter (format: "owner/repo")
+  - When `repo` is not specified, searches run across all configured repos
+  - For PR/commit operations, specify `repo` when working with non-default repos
+  - Example: github_search_issues(query="bug", repo="myorg/backend")
+  - Example: github_get_pr(number=123, repo="myorg/frontend")
 
 Common Query Patterns:
 

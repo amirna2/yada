@@ -271,10 +271,14 @@ def display_status_header(settings: Settings, memory: VectorMemory) -> None:
         workspace_name = getattr(settings, 'slack_workspace_name', None) or settings.slack_username or "Connected"
         status_parts.append(f"Slack: [bold cyan]{workspace_name}[/bold cyan]")
 
-    # Add GitHub repo if configured
-    if settings.github_repo:
-        repo_name = settings.github_repo.split('/')[-1] if '/' in settings.github_repo else settings.github_repo
-        status_parts.append(f"Repo: [bold cyan]{repo_name}[/bold cyan]")
+    # Add GitHub repos if configured
+    if settings.github_repos:
+        if len(settings.github_repos) == 1:
+            repo_name = settings.github_repos[0].split('/')[-1] if '/' in settings.github_repos[0] else settings.github_repos[0]
+            status_parts.append(f"Repo: [bold cyan]{repo_name}[/bold cyan]")
+        else:
+            # Show count for multiple repos
+            status_parts.append(f"Repos: [bold cyan]{len(settings.github_repos)}[/bold cyan]")
 
     # Add memory count
     memory_text = f"{memory_count:,}" if memory_count > 0 else "empty"
@@ -320,11 +324,11 @@ def get_contextual_hint(session: SQLiteSession, memory: VectorMemory, settings: 
     if has_session_history:
         return "Continue your conversation or ask a new question"
     elif memory_count > 0:
-        if settings.slack_user_token and settings.github_repo:
+        if settings.slack_user_token and settings.github_repos:
             return 'Try: "search for messages about X" or "show me recent GitHub activity"'
         elif settings.slack_user_token:
             return 'Try: "search for messages about X" or "what did @user say about Y?"'
-        elif settings.github_repo:
+        elif settings.github_repos:
             return 'Try: "show me recent commits" or "search for open issues"'
         else:
             return 'Ask me anything - type /help for commands'
@@ -332,7 +336,7 @@ def get_contextual_hint(session: SQLiteSession, memory: VectorMemory, settings: 
         # Empty memory, suggest what the agent can do
         if settings.slack_user_token:
             return 'Try: "what are the latest messages in #engineering?"'
-        elif settings.github_repo:
+        elif settings.github_repos:
             return 'Try: "show me recent pull requests"'
         else:
             return 'Ask me anything - type /help for commands'

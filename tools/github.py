@@ -18,32 +18,69 @@ logger = logging.getLogger(__name__)
 # Initialize GitHub client (module-level singleton)
 settings = get_settings()
 GITHUB_TOKEN = settings.github_token
-GITHUB_REPO = settings.github_repo  # Format: "owner/repo"
+GITHUB_REPOS = settings.github_repos  # List of "owner/repo" strings
+GITHUB_DEFAULT_REPO = settings.github_repo  # Default repo (first or explicitly set)
 
 gh = None
-repo = None
+repos: dict = {}  # Map of repo_name -> PyGithub repo object
 
 if not GITHUB_TOKEN:
     logger.warning("GitHub not configured in config.yaml. GitHub tools will not be available.")
 else:
     gh = Github(GITHUB_TOKEN)
 
-    if GITHUB_REPO:
-        try:
-            repo = gh.get_repo(GITHUB_REPO)
-            logger.info(f"GitHub initialized for repo: {GITHUB_REPO}")
-        except Exception as e:
-            logger.error(f"Failed to load GitHub repo {GITHUB_REPO}: {e}")
-            repo = None
+    if GITHUB_REPOS:
+        for repo_name in GITHUB_REPOS:
+            try:
+                repos[repo_name] = gh.get_repo(repo_name)
+                logger.info(f"GitHub initialized for repo: {repo_name}")
+            except Exception as e:
+                logger.error(f"Failed to load GitHub repo {repo_name}: {e}")
+        if repos:
+            logger.info(f"GitHub ready with {len(repos)} repo(s): {', '.join(repos.keys())}")
     else:
-        logger.warning("github_repo not set in config.yaml. Some GitHub tools may not work.")
-        repo = None
+        logger.warning("No GitHub repos configured. Some GitHub tools may not work.")
+
+
+def _get_repo(repo_name: Optional[str] = None):
+    """Get PyGithub repo object by name, or return default repo."""
+    if repo_name and repo_name in repos:
+        return repos[repo_name]
+    if repo_name:
+        # Try to fetch it dynamically (in case not pre-configured)
+        try:
+            return gh.get_repo(repo_name)
+        except Exception:
+            return None
+    # Return default repo
+    if GITHUB_DEFAULT_REPO and GITHUB_DEFAULT_REPO in repos:
+        return repos[GITHUB_DEFAULT_REPO]
+    # Return first available
+    return next(iter(repos.values()), None) if repos else None
+
+
+def _build_repo_filter(repo_name: Optional[str] = None) -> str:
+    """Build repo filter for GitHub search queries.
+
+    Args:
+        repo_name: Specific repo to search, or None to search all configured repos
+
+    Returns:
+        Search query fragment like "repo:owner/repo" or "repo:a OR repo:b"
+    """
+    if repo_name:
+        return f"repo:{repo_name}"
+    if len(GITHUB_REPOS) == 1:
+        return f"repo:{GITHUB_REPOS[0]}"
+    # Multiple repos: use OR syntax
+    return " ".join(f"repo:{r}" for r in GITHUB_REPOS)
 
 
 def github_search_issues_impl(
     query: str,
     state: str = "open",
     labels: Optional[list[str]] = None,
+    repo: Optional[str] = None,
 ) -> str:
     """Implementation of GitHub issues search.
 
@@ -51,21 +88,22 @@ def github_search_issues_impl(
         query: Search query (e.g., "authentication", "performance bug")
         state: Filter by state - "open", "closed", or "all" (default: "open")
         labels: Optional list of labels to filter by (e.g., ["bug", "high-priority"])
+        repo: Optional specific repo to search (default: search all configured repos)
 
     Returns:
         JSON string with search results
     """
-    if not gh or not repo:
+    if not gh or not repos:
         return ToolResponse.error(
             tool_name="github_search_issues",
-            error="GitHub not configured. Set github_token and github_repo in config.yaml."
+            error="GitHub not configured. Set github_token and github repos in config.yaml."
         ).to_json()
 
     with timing() as timer:
         try:
             # Build search query
             search_parts = [query] if query else []
-            search_parts.append(f"repo:{GITHUB_REPO}")
+            search_parts.append(_build_repo_filter(repo))
 
             if state != "all":
                 search_parts.append(f"state:{state}")
@@ -146,6 +184,7 @@ def github_search_issues(
     query: str,
     state: str = "open",
     labels: Optional[list[str]] = None,
+    repo: Optional[str] = None,
 ) -> str:
     """Search GitHub issues and pull requests.
 
@@ -155,31 +194,34 @@ def github_search_issues(
         query: Search query (e.g., "authentication", "performance bug")
         state: Filter by state - "open", "closed", or "all" (default: "open")
         labels: Optional list of labels to filter by (e.g., ["bug", "high-priority"])
+        repo: Optional repo to search in format "owner/repo" (default: search all configured repos)
 
     Returns:
         JSON string with search results including number, title, state, author,
         labels, created_at, updated_at, html_url, and whether it's a PR.
     """
-    return github_search_issues_impl(query, state, labels)
+    return github_search_issues_impl(query, state, labels, repo)
 
 
-def github_get_pr_impl(number: int) -> str:
+def github_get_pr_impl(number: int, repo: Optional[str] = None) -> str:
     """Implementation of GitHub PR lookup.
 
     Args:
         number: PR number (e.g., 123 for PR #123)
+        repo: Optional repo in format "owner/repo" (default: use default repo)
 
     Returns:
         JSON string with detailed PR information
     """
-    if not repo:
+    repo_obj = _get_repo(repo)
+    if not repo_obj:
         return json.dumps({
             "type": "error",
-            "error": "GitHub repository not configured. Set github_repo in config.yaml."
+            "error": "GitHub repository not configured or not found. Set github repos in config.yaml."
         })
 
     try:
-        pr = repo.get_pull(number)
+        pr = repo_obj.get_pull(number)
 
         # Get reviewers (requested reviewers)
         review_requests = pr.get_review_requests()
@@ -242,7 +284,7 @@ def github_get_pr_impl(number: int) -> str:
         return json.dumps({"type": "error", "error": str(e)})
 
 @function_tool
-def github_get_pr(number: int) -> str:
+def github_get_pr(number: int, repo: Optional[str] = None) -> str:
     """Get detailed information about a specific pull request.
 
     Use this when users ask about a specific PR by number, or when enriching
@@ -250,33 +292,35 @@ def github_get_pr(number: int) -> str:
 
     Args:
         number: PR number (e.g., 123 for PR #123)
+        repo: Optional repo in format "owner/repo" (default: use default configured repo)
 
     Returns:
         JSON string with detailed PR information including title, body, state,
         author, reviewers, review comments, files changed, and more.
     """
-    return github_get_pr_impl(number)
+    return github_get_pr_impl(number, repo)
 
-def github_search_code_impl(query: str, path: Optional[str] = None) -> str:
+def github_search_code_impl(query: str, path: Optional[str] = None, repo: Optional[str] = None) -> str:
     """Implementation of GitHub code search.
 
     Args:
         query: Code search query (e.g., "def authenticate", "TODO", "API_KEY")
         path: Optional path to limit search (e.g., "src/", "tests/")
+        repo: Optional specific repo to search (default: search all configured repos)
 
     Returns:
         JSON string with code search results
     """
-    if not gh or not repo:
+    if not gh or not repos:
         return ToolResponse.error(
             tool_name="github_search_code",
-            error="GitHub not configured. Set github_token and github_repo in config.yaml."
+            error="GitHub not configured. Set github_token and github repos in config.yaml."
         ).to_json()
 
     with timing() as timer:
         try:
             # Build search query
-            search_parts = [query, f"repo:{GITHUB_REPO}"]
+            search_parts = [query, _build_repo_filter(repo)]
 
             if path:
                 search_parts.append(f"path:{path}")
@@ -342,8 +386,8 @@ def github_search_code_impl(query: str, path: Optional[str] = None) -> str:
 
 
 @function_tool
-def github_search_code(query: str, path: Optional[str] = None) -> str:
-    """Search code in the GitHub repository.
+def github_search_code(query: str, path: Optional[str] = None, repo: Optional[str] = None) -> str:
+    """Search code in GitHub repositories.
 
     Use this when users ask about code implementation, where a function is used,
     or want to find specific code patterns.
@@ -351,27 +395,30 @@ def github_search_code(query: str, path: Optional[str] = None) -> str:
     Args:
         query: Code search query (e.g., "def authenticate", "TODO", "API_KEY")
         path: Optional path to limit search (e.g., "src/", "tests/")
+        repo: Optional repo to search in format "owner/repo" (default: search all configured repos)
 
     Returns:
         JSON string with code search results including file paths and URLs.
     """
-    return github_search_code_impl(query, path)
+    return github_search_code_impl(query, path, repo)
 
 
-def github_list_commits_impl(since_days: int = 7, author: Optional[str] = None) -> str:
+def github_list_commits_impl(since_days: int = 7, author: Optional[str] = None, repo: Optional[str] = None) -> str:
     """Implementation of GitHub commits listing.
 
     Args:
         since_days: Number of days to look back (default: 7)
         author: Optional GitHub username to filter commits by author
+        repo: Optional repo in format "owner/repo" (default: use default repo)
 
     Returns:
         JSON string with list of commits
     """
-    if not repo:
+    repo_obj = _get_repo(repo)
+    if not repo_obj:
         return json.dumps({
             "type": "error",
-            "error": "GitHub repository not configured."
+            "error": "GitHub repository not configured or not found."
         })
 
     try:
@@ -379,9 +426,9 @@ def github_list_commits_impl(since_days: int = 7, author: Optional[str] = None) 
 
         # Get commits
         if author:
-            commits = repo.get_commits(author=author, since=since)
+            commits = repo_obj.get_commits(author=author, since=since)
         else:
-            commits = repo.get_commits(since=since)
+            commits = repo_obj.get_commits(since=since)
 
         results = []
         try:
@@ -422,8 +469,8 @@ def github_list_commits_impl(since_days: int = 7, author: Optional[str] = None) 
 
 
 @function_tool
-def github_list_commits(since_days: int = 7, author: Optional[str] = None) -> str:
-    """List recent commits in the repository.
+def github_list_commits(since_days: int = 7, author: Optional[str] = None, repo: Optional[str] = None) -> str:
+    """List recent commits in a repository.
 
     Use this when users ask about recent changes, what was committed, or
     a specific person's commit activity.
@@ -431,24 +478,26 @@ def github_list_commits(since_days: int = 7, author: Optional[str] = None) -> st
     Args:
         since_days: Number of days to look back (default: 7)
         author: Optional GitHub username to filter commits by author
+        repo: Optional repo in format "owner/repo" (default: use default configured repo)
 
     Returns:
         JSON string with list of commits including SHA, message, author, date, URL.
     """
-    return github_list_commits_impl(since_days, author)
+    return github_list_commits_impl(since_days, author, repo)
 
 
-def github_get_user_activity_impl(username: str, since_days: int = 7) -> str:
+def github_get_user_activity_impl(username: str, since_days: int = 7, repo: Optional[str] = None) -> str:
     """Implementation of GitHub user activity lookup.
 
     Args:
         username: GitHub username
         since_days: Number of days to look back (default: 7)
+        repo: Optional specific repo to search (default: search all configured repos)
 
     Returns:
         JSON string with user's recent PRs and issues
     """
-    if not gh or not repo:
+    if not gh or not repos:
         return json.dumps({
             "type": "error",
             "error": "GitHub not configured."
@@ -456,13 +505,14 @@ def github_get_user_activity_impl(username: str, since_days: int = 7) -> str:
 
     try:
         since = datetime.now() - timedelta(days=since_days)
+        repo_filter = _build_repo_filter(repo)
 
         prs_created_list = []
         prs_created_count = 0
 
         # PRs created by user
         try:
-            prs_created_query = f"repo:{GITHUB_REPO} author:{username} is:pr created:>={since.date().isoformat()}"
+            prs_created_query = f"{repo_filter} author:{username} is:pr created:>={since.date().isoformat()}"
             logger.debug(f"Searching PRs with query: {prs_created_query}")
             prs_created = gh.search_issues(prs_created_query)
             logger.debug(f"Search returned type: {type(prs_created)}")
@@ -511,7 +561,7 @@ def github_get_user_activity_impl(username: str, since_days: int = 7) -> str:
 
         # Issues created or commented on
         try:
-            issues_query = f"repo:{GITHUB_REPO} involves:{username} is:issue created:>={since.date().isoformat()}"
+            issues_query = f"{repo_filter} involves:{username} is:issue created:>={since.date().isoformat()}"
             logger.debug(f"Searching issues with query: {issues_query}")
             issues = gh.search_issues(issues_query)
             logger.debug(f"Search returned type: {type(issues)}")
@@ -582,7 +632,7 @@ def github_get_user_activity_impl(username: str, since_days: int = 7) -> str:
 
 
 @function_tool
-def github_get_user_activity(username: str, since_days: int = 7) -> str:
+def github_get_user_activity(username: str, since_days: int = 7, repo: Optional[str] = None) -> str:
     """Get a user's recent GitHub activity including PRs and issues.
 
     Use this when users ask "What has Alice been working on?" or want to see
@@ -591,8 +641,9 @@ def github_get_user_activity(username: str, since_days: int = 7) -> str:
     Args:
         username: GitHub username
         since_days: Number of days to look back (default: 7)
+        repo: Optional repo to search in format "owner/repo" (default: search all configured repos)
 
     Returns:
         JSON string with user's recent PRs created and issues worked on.
     """
-    return github_get_user_activity_impl(username, since_days)
+    return github_get_user_activity_impl(username, since_days, repo)

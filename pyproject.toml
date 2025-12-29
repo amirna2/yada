@@ -3,7 +3,7 @@ name = "yada"
 version = "0.15.0"
 description = "YADA - Yet Another Developer Assistant. An AI-powered assistant to help developers with non coding tasks."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.14" 
 dependencies = [
     "prompt-toolkit>=3.0.43",
     "rich>=13.7.0",
