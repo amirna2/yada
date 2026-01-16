@@ -629,18 +629,22 @@ async def handle_query(
                         # Collect for indexing
                         tool_result_items.append(item)
 
-                    elif item.type == "message_item":
+                    elif item.type == "message_output_item":
+                        # Extract text from ResponseOutputMessage content list
                         role = getattr(item.raw_item, 'role', 'unknown')
-                        content = getattr(item.raw_item, 'content', '')
-                        if role == 'assistant' and content:
-                            trace_logger.debug(f"Assistant message: {content[:200]}...")
-                            # Update response buffer and live display with streaming content
-                            response_buffer = content
-                            if content.strip():
-                                live.update(Markdown(content))
-                    elif item.type in ["reasoning_item", "message_output_item"]:
-                        # These are expected item types that we don't need to process
-                        trace_logger.debug(f"Skipping item type: {item.type}")
+                        content_parts = getattr(item.raw_item, 'content', [])
+                        if role == 'assistant' and content_parts:
+                            # content is a list of ResponseOutputText objects
+                            text_parts = [part.text for part in content_parts if hasattr(part, 'text')]
+                            content = ''.join(text_parts)
+                            if content:
+                                trace_logger.debug(f"Assistant message: {content[:200]}...")
+                                response_buffer = content
+                                if content.strip():
+                                    live.update(Markdown(content))
+                    elif item.type == "reasoning_item":
+                        # Reasoning items contain model thinking - skip for now
+                        trace_logger.debug(f"Skipping reasoning item")
                     else:
                         trace_logger.warning(f"Unhandled run item type: {item.type}")
 
